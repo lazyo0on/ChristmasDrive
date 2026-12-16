@@ -1332,10 +1332,271 @@
         };
 
         // =========================================================================
-        // 2. 사운드 시스템 (Tone.js)
+        // 2. 사운드 시스템 + 90s 업비트 팝 캐럴 구간별 BPM 가속 BGM 엔진 (Tone.js)
+        //    (100% 퍼블릭 도메인 크리스마스 캐럴 · 단계별 118 -> 135 -> 150 -> 166 BPM!)
         // =========================================================================
         let synth = null;
         let fanfareSynth = null;
+
+        function buildJingleBellsTrack(keyShift, title, bpm, intensity) {
+            // 16마디(128스텝, 8분음표 기준) 징글벨 풀 코러스 — 90s 업비트 팝 편곡
+            const transpose = (note, semi) => {
+                if (!note || semi === 0) return note;
+                const names = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+                const m = /^([A-G]#?)(\d)$/.exec(note);
+                if (!m) return note;
+                const idx = names.indexOf(m[1]) + parseInt(m[2], 10) * 12 + semi;
+                return names[((idx % 12) + 12) % 12] + Math.floor(idx / 12);
+            };
+            const trArr = (arr) => arr.map(n => transpose(n, keyShift));
+            const trChords = (arr) => arr.map(ch => ch ? ch.map(n => transpose(n, keyShift)) : null);
+
+            const leadBase = [
+                // 1~4마디: Jingle bells, jingle bells, jingle all the way!
+                'B5',null,'B5',null,'B5',null,null,null,
+                'B5',null,'B5',null,'B5',null,null,null,
+                'B5',null,'D6',null,'G5',null,null,'A5',
+                'B5',null,null,null,null,null,null,null,
+                // 5~8마디: Oh what fun it is to ride in a one-horse open sleigh!
+                'C6',null,'C6',null,'C6',null,null,'C6',
+                'C6',null,'B5',null,'B5',null,'B5','B5',
+                'B5',null,'A5',null,'A5',null,'B5',null,
+                'A5',null,null,null,'D6',null,null,null,
+                // 9~12마디: Jingle bells, jingle bells, jingle all the way!
+                'B5',null,'B5',null,'B5',null,null,null,
+                'B5',null,'B5',null,'B5',null,null,null,
+                'B5',null,'D6',null,'G5',null,null,'A5',
+                'B5',null,null,null,null,null,null,null,
+                // 13~16마디: Oh what fun it is to ride in a one-horse open sleigh! (종지)
+                'C6',null,'C6',null,'C6',null,null,'C6',
+                'C6',null,'B5',null,'B5',null,'B5','B5',
+                'D6',null,'D6',null,'C6',null,'A5',null,
+                'G5',null,null,null,null,null,null,null
+            ];
+
+            const G = ['G4','B4','D5'], C = ['C4','E4','G4'], A = ['A4','C#5','E5'], D = ['D4','F#4','A4'];
+            const barChords = [G, G, G, G, C, G, A, D, G, G, G, G, C, G, D, G];
+            const barRoots  = ['G2','G2','G2','G2', 'C2','G2','A2','D2', 'G2','G2','G2','G2', 'C2','G2','D2','G2'];
+            const barOcts   = ['G3','G3','G3','G3', 'C3','G3','A3','D3', 'G3','G3','G3','G3', 'C3','G3','D3','G3'];
+            const barFives  = ['D3','D3','D3','D3', 'G2','D3','E3','A2', 'D3','D3','D3','D3', 'G2','D3','A2','D3'];
+
+            const chords = [], bass = [], bell = [], kick = [], snare = [], sleigh = [];
+            for (let b = 0; b < 16; b++) {
+                const ch = barChords[b], r = barRoots[b], o = barOcts[b], f = barFives[b];
+                const hi = transpose(ch[2], 12), mid = transpose(ch[1], 12);
+                for (let s = 0; s < 8; s++) {
+                    // 90s 업비트 팝 피아노 코드 스탭 (박자마다 찰진 바운스)
+                    chords.push((s === 0 || s === 2 || s === 4 || (intensity >= 2 && s === 6)) ? ch : null);
+                    // 드라이빙 팝 베이스 (옥타브 + 5도 워킹)
+                    if (intensity >= 2) {
+                        bass.push([r, r, o, f, r, r, o, f][s]);
+                    } else {
+                        bass.push([r, null, o, null, f, null, o, null][s]);
+                    }
+                    // 반짝이는 글로켄슈필(크리스마스 벨)
+                    bell.push(s === 0 ? hi : (s === 4 ? mid : (intensity >= 2 && (s === 2 || s === 6) ? hi : null)));
+                    // 드럼 & 슬레이벨 그루브
+                    kick.push((s === 0 || s === 4 || (intensity >= 2 && s === 6 && b % 2 === 1)) ? 1 : 0);
+                    snare.push((s === 2 || s === 6 || (intensity >= 2 && b === 15 && s >= 4)) ? 1 : 0);
+                    sleigh.push(intensity >= 2 ? 1 : ((s % 2 === 0 || s === 7) ? 1 : 0));
+                }
+            }
+
+            return {
+                title,
+                bpm,
+                leadOsc: intensity >= 2 ? 'sawtooth' : 'triangle',
+                leadVol: intensity >= 2 ? -14 : -11,
+                pianoVol: intensity >= 2 ? -13 : -15,
+                bellVol: -15,
+                bassVol: intensity >= 2 ? -10 : -12,
+                kickVol: intensity >= 2 ? -10 : -13,
+                snareVol: intensity >= 2 ? -14 : -17,
+                sleighVol: intensity >= 2 ? -18 : -20,
+                lead: trArr(leadBase),
+                chords: trChords(chords),
+                bell: trArr(bell),
+                bass: trArr(bass),
+                kick,
+                snare,
+                sleigh
+            };
+        }
+
+        function buildDeckTheHallsTrack() {
+            // 12마디(96스텝) 데크 더 홀스 (F Major) — 135 BPM 업비트 팝 믹스
+            const lead = [
+                // 1~4마디: Deck the halls with boughs of holly, Fa la la la la, la la la la!
+                'C6',null,null,'Bb5','A5',null,'G5',null,
+                'F5',null,'G5',null,'A5',null,'F5',null,
+                'G5','A5','Bb5','G5','A5',null,null,'G5',
+                'F5',null,'E5',null,'F5',null,null,null,
+                // 5~8마디: Don we now our gay apparel, Fa la la, la la la, la la la!
+                'G5',null,null,'A5','Bb5',null,'G5',null,
+                'A5',null,null,'Bb5','C6',null,'G5',null,
+                'A5','B5','C6',null,'D6','E6','F6',null,
+                'E6',null,'D6',null,'C6',null,null,null,
+                // 9~12마디: Troll the ancient Yuletide carol, Fa la la la la, la la la la!
+                'C6',null,null,'Bb5','A5',null,'G5',null,
+                'F5',null,'G5',null,'A5',null,'F5',null,
+                'D6','D6','D6','D6','C6',null,null,'Bb5',
+                'A5',null,'G5',null,'F5',null,null,null
+            ];
+            const F = ['F4','A4','C5'], Bb = ['Bb4','D5','F5'], C = ['C4','E4','G4'], G = ['G4','B4','D5'];
+            const barChords = [F, F, Bb, F, C, F, G, C, F, F, Bb, F];
+            const barRoots  = ['F2','F2','Bb1','F2', 'C2','F2','G2','C2', 'F2','F2','Bb1','F2'];
+            const barOcts   = ['F3','F3','Bb2','F3', 'C3','F3','G3','C3', 'F3','F3','Bb2','F3'];
+            const barFives  = ['C3','C3','F2','C3',  'G2','C3','D3','G2', 'C3','C3','F2','C3'];
+
+            const chords = [], bass = [], bell = [], kick = [], snare = [], sleigh = [];
+            for (let b = 0; b < 12; b++) {
+                const ch = barChords[b], r = barRoots[b], o = barOcts[b], f = barFives[b];
+                for (let s = 0; s < 8; s++) {
+                    chords.push((s === 0 || s === 2 || s === 4 || s === 6) ? ch : null);
+                    bass.push([r, null, o, f, r, null, o, f][s]);
+                    const upOct = (n) => n.replace(/(\d)$/, (_, d) => String(Number(d) + 1));
+                    bell.push(s === 0 ? upOct(ch[2]) : (s === 4 ? upOct(ch[1]) : null));
+                    kick.push((s === 0 || s === 4 || (s === 7 && b % 2 === 1)) ? 1 : 0);
+                    snare.push((s === 2 || s === 6) ? 1 : 0);
+                    sleigh.push((s % 2 === 0 || s === 3 || s === 7) ? 1 : 0);
+                }
+            }
+            return {
+                title: '2단계 · 데크 더 홀스 팝 (135 BPM)',
+                bpm: 135,
+                leadOsc: 'triangle',
+                leadVol: -11,
+                pianoVol: -14,
+                bellVol: -15,
+                bassVol: -11,
+                kickVol: -12,
+                snareVol: -15,
+                sleighVol: -19,
+                lead, chords, bell, bass, kick, snare, sleigh
+            };
+        }
+
+        function buildJoyToTheWorldTrack() {
+            // 12마디(96스텝) 기쁘다 구주 오셨네 (D Major) — 150 BPM 하이템포 90s 팝 질주 믹스!
+            const lead = [
+                'D6',null,'C#6','B5','A5',null,null,'G5',
+                'F#5',null,'E5',null,'D5',null,null,'A5',
+                'B5',null,null,null,'B5',null,'C#6',null,
+                'C#6',null,'D6',null,'D6',null,null,'D6',
+                'D6','C#6','B5','A5','A5','G5','F#5','D6',
+                'D6','C#6','B5','A5','A5','G5','F#5','F#5',
+                'F#5','F#5','F#5','G5','A5',null,'G5','F#5',
+                'E5','E5','E5','F#5','G5',null,'F#5','E5',
+                'D5',null,'D6',null,'B5',null,'A5','G5',
+                'F#5',null,'G5',null,'F#5',null,'E5',null,
+                'D5',null,null,null,'A5',null,'B5','C#6',
+                'D6',null,null,null,null,null,null,null
+            ];
+            const D = ['D4','F#4','A4'], G = ['G4','B4','D5'], A = ['A4','C#5','E5'], Bm = ['B4','D5','F#5'];
+            const barChords = [D, A, G, D, D, D, Bm, A, G, A, D, D];
+            const barRoots  = ['D2','A1','G2','D2', 'D2','D2','B1','A1', 'G2','A1','D2','D2'];
+            const barOcts   = ['D3','A2','G3','D3', 'D3','D3','B2','A2', 'G3','A2','D3','D3'];
+            const barFives  = ['A2','E2','D3','A2', 'A2','A2','F#2','E2', 'D3','E2','A2','A2'];
+
+            const chords = [], bass = [], bell = [], kick = [], snare = [], sleigh = [];
+            for (let b = 0; b < 12; b++) {
+                const ch = barChords[b], r = barRoots[b], o = barOcts[b], f = barFives[b];
+                for (let s = 0; s < 8; s++) {
+                    chords.push((s === 0 || s === 2 || s === 4 || s === 6) ? ch : null);
+                    bass.push([r, r, o, f, r, r, o, f][s]);
+                    bell.push((s === 0 || s === 4) ? (s === 0 ? 'D6' : 'A6') : (s === 2 ? 'F#6' : null));
+                    kick.push((s === 0 || s === 3 || s === 4) ? 1 : 0);
+                    snare.push((s === 2 || s === 6) ? 1 : 0);
+                    sleigh.push(1);
+                }
+            }
+            return {
+                title: '3단계 · 기쁘다 구주 오셨네 팝 (150 BPM)',
+                bpm: 150,
+                leadOsc: 'sawtooth',
+                leadVol: -15,
+                pianoVol: -13,
+                bellVol: -16,
+                bassVol: -10,
+                kickVol: -11,
+                snareVol: -14,
+                sleighVol: -19,
+                lead, chords, bell, bass, kick, snare, sleigh
+            };
+        }
+
+        function buildMerryChristmasFinaleTrack() {
+            // 12마디(96스텝) We Wish You a Merry Christmas (C Major) — 128 BPM 정상 축하 팝 피날레!
+            const lead = [
+                'G5',null,'C6',null,'C6','D6','C6','B5',
+                'A5',null,'A5',null,'A5',null,null,null,
+                'D6',null,'D6','E6','D6','C6','B5',null,
+                'G5',null,'G5',null,null,null,null,null,
+                'E6',null,'E6','F6','E6','D6','C6',null,
+                'A5',null,'G5','G5','A5',null,'D6',null,
+                'B5',null,'C6',null,null,null,null,null,
+                'G5',null,'C6',null,'C6',null,'C6',null,
+                'B5',null,'B5',null,'C6',null,'B5',null,
+                'A5',null,'G5',null,'D6',null,'E6',null,
+                'D6','C6','G6',null,'G5','G5','A5',null,
+                'D6',null,'B5',null,'C6',null,null,null
+            ];
+            const C = ['C4','E4','G4'], F = ['F4','A4','C5'], Dm = ['D4','F4','A4'], G = ['G4','B4','D5'], Am = ['A4','C5','E5'];
+            const barChords = [C, F, Dm, G, C, Am, G, C, G, Am, F, C];
+            const barRoots  = ['C2','F2','D2','G2', 'C2','A2','G2','C2', 'G2','A2','F2','C2'];
+            const barOcts   = ['C3','F3','D3','G3', 'C3','A3','G3','C3', 'G3','A3','F3','C3'];
+
+            const chords = [], bass = [], bell = [], kick = [], snare = [], sleigh = [];
+            for (let b = 0; b < 12; b++) {
+                const ch = barChords[b], r = barRoots[b], o = barOcts[b];
+                for (let s = 0; s < 8; s++) {
+                    chords.push((s === 0 || s === 2 || s === 4 || s === 6) ? ch : null);
+                    bass.push([r, null, o, null, r, null, o, null][s]);
+                    bell.push(s === 0 ? 'G6' : (s === 4 ? 'E6' : (s === 2 ? 'C6' : null)));
+                    kick.push((s === 0 || s === 4) ? 1 : 0);
+                    snare.push((s === 2 || s === 6) ? 1 : 0);
+                    sleigh.push((s % 2 === 0 || s === 7) ? 1 : 0);
+                }
+            }
+            return {
+                title: '정상 피날레 · 메리 크리스마스 팝 (128 BPM)',
+                bpm: 128,
+                leadOsc: 'triangle',
+                leadVol: -11,
+                pianoVol: -14,
+                bellVol: -13,
+                bassVol: -12,
+                kickVol: -13,
+                snareVol: -16,
+                sleighVol: -19,
+                lead, chords, bell, bass, kick, snare, sleigh
+            };
+        }
+
+        const BGM_TRACKS = {
+            stage1: buildJingleBellsTrack(0, '1단계 · 징글벨 업비트 팝 (118 BPM)', 118, 1),
+            stage2: buildDeckTheHallsTrack(),
+            stage3: buildJoyToTheWorldTrack(),
+            stage4: buildJingleBellsTrack(2, '4단계 · 징글벨 +1키 하이퍼 팝 (166 BPM)', 166, 2),
+            finale: buildMerryChristmasFinaleTrack()
+        };
+
+        const bgm = {
+            initialized: false,
+            playing: false,
+            trackId: null,
+            step: 0,
+            masterGain: null,
+            leadFilter: null,
+            lead: null,
+            piano: null,
+            bell: null,
+            bass: null,
+            kick: null,
+            snare: null,
+            sleigh: null,
+            loop: null
+        };
 
         function initAudio() {
             try {
@@ -1354,6 +1615,134 @@
                         envelope: { attack: 0.02, decay: 0.2, sustain: 0.18, release: 0.5 }
                     }).toDestination();
                     fanfareSynth.volume.value = -8;
+                }
+                if (!bgm.initialized) {
+                    bgm.masterGain = new Tone.Gain(gameState.soundEnabled ? 0.36 : 0).toDestination();
+                    bgm.leadFilter = new Tone.Filter(3800, 'lowpass').connect(bgm.masterGain);
+                    bgm.lead = new Tone.Synth({
+                        oscillator: { type: 'triangle' },
+                        envelope: { attack: 0.01, decay: 0.14, sustain: 0.22, release: 0.18 }
+                    }).connect(bgm.leadFilter);
+                    // 90s 업비트 크리스마스 팝의 핵심: 경쾌한 스타카토 피아노 코드
+                    bgm.piano = new Tone.PolySynth(Tone.Synth, {
+                        maxPolyphony: 6,
+                        oscillator: { type: 'triangle' },
+                        envelope: { attack: 0.006, decay: 0.18, sustain: 0.05, release: 0.14 }
+                    }).connect(bgm.masterGain);
+                    // 반짝이는 글로켄슈필 벨
+                    bgm.bell = new Tone.Synth({
+                        oscillator: { type: 'sine' },
+                        envelope: { attack: 0.005, decay: 0.26, sustain: 0.03, release: 0.34 }
+                    }).connect(bgm.masterGain);
+                    bgm.bass = new Tone.Synth({
+                        oscillator: { type: 'triangle' },
+                        envelope: { attack: 0.01, decay: 0.16, sustain: 0.32, release: 0.16 }
+                    }).connect(bgm.masterGain);
+                    bgm.kick = new Tone.MembraneSynth({
+                        pitchDecay: 0.028,
+                        octaves: 3.6,
+                        envelope: { attack: 0.003, decay: 0.13, sustain: 0.01, release: 0.09 }
+                    }).connect(bgm.masterGain);
+                    // 2·4박 팝 스네어
+                    const snareFilter = new Tone.Filter(1850, 'bandpass').connect(bgm.masterGain);
+                    bgm.snare = new Tone.NoiseSynth({
+                        noise: { type: 'white' },
+                        envelope: { attack: 0.002, decay: 0.095, sustain: 0 }
+                    }).connect(snareFilter);
+                    // 찰랑거리는 슬레이벨
+                    const sleighFilter = new Tone.Filter(6200, 'highpass').connect(bgm.masterGain);
+                    bgm.sleigh = new Tone.NoiseSynth({
+                        noise: { type: 'white' },
+                        envelope: { attack: 0.002, decay: 0.045, sustain: 0 }
+                    }).connect(sleighFilter);
+
+                    bgm.loop = new Tone.Loop((time) => {
+                        if (!bgm.playing || !gameState.soundEnabled || !bgm.trackId) return;
+                        const tr = BGM_TRACKS[bgm.trackId];
+                        if (!tr || !tr.lead || !tr.lead.length) return;
+                        const len = tr.lead.length;
+                        const idx = bgm.step % len;
+                        bgm.step = (bgm.step + 1) % len;
+                        try {
+                            const ln = tr.lead[idx];
+                            if (ln) bgm.lead.triggerAttackRelease(ln, '8n', time);
+                            const ch = tr.chords && tr.chords[idx];
+                            if (ch) bgm.piano.triggerAttackRelease(ch, '16n', time);
+                            const bl = tr.bell[idx];
+                            if (bl) bgm.bell.triggerAttackRelease(bl, '16n', time);
+                            const bs = tr.bass[idx];
+                            if (bs) bgm.bass.triggerAttackRelease(bs, '8n', time);
+                            if (tr.kick[idx]) bgm.kick.triggerAttackRelease('C1', '16n', time);
+                            if (tr.snare && tr.snare[idx]) bgm.snare.triggerAttackRelease('16n', time);
+                            if (tr.sleigh[idx]) bgm.sleigh.triggerAttackRelease('32n', time);
+                        } catch (e) {}
+                    }, '8n');
+
+                    bgm.initialized = true;
+                }
+            } catch (e) {}
+        }
+
+        function setBgmTrack(trackId, announce = false) {
+            if (!trackId || !BGM_TRACKS[trackId]) return;
+            const changed = bgm.trackId !== trackId;
+            bgm.trackId = trackId;
+            if (!gameState.soundEnabled) return;
+
+            initAudio();
+            if (!bgm.initialized) return;
+            const tr = BGM_TRACKS[trackId];
+
+            try {
+                if (Tone.context.state !== 'running') Tone.start().catch(() => {});
+                if (changed) {
+                    bgm.step = 0;
+                    bgm.lead.oscillator.type = tr.leadOsc;
+                    bgm.lead.volume.value = tr.leadVol;
+                    if (bgm.piano) bgm.piano.volume.value = tr.pianoVol ?? -14;
+                    bgm.bell.volume.value = tr.bellVol;
+                    bgm.bass.volume.value = tr.bassVol;
+                    bgm.kick.volume.value = tr.kickVol;
+                    if (bgm.snare) bgm.snare.volume.value = tr.snareVol ?? -15;
+                    bgm.sleigh.volume.value = tr.sleighVol;
+                    Tone.Transport.bpm.rampTo(tr.bpm, 0.35);
+                }
+                if (!bgm.playing) {
+                    bgm.playing = true;
+                    if (bgm.loop.state !== 'started') bgm.loop.start(0);
+                    if (Tone.Transport.state !== 'started') Tone.Transport.start();
+                }
+                if (bgm.masterGain) {
+                    bgm.masterGain.gain.rampTo(0.36, 0.25);
+                }
+                if (announce && changed) {
+                    showToast(`♪ BGM 전환 · ${tr.title}`, 'tone-ice');
+                }
+            } catch (e) {}
+        }
+
+        function stopBgm(clearTrack = true) {
+            bgm.playing = false;
+            if (clearTrack) bgm.trackId = null;
+            try {
+                if (bgm.masterGain) bgm.masterGain.gain.rampTo(0, 0.2);
+                if (bgm.loop && bgm.loop.state === 'started') bgm.loop.stop();
+            } catch (e) {}
+        }
+
+        function syncBgmMuteState() {
+            if (!bgm.initialized) {
+                if (gameState.soundEnabled && gameState.started) {
+                    setBgmTrack(gameState.won ? 'finale' : `stage${gameState.currentStage}`, false);
+                }
+                return;
+            }
+            try {
+                if (!gameState.soundEnabled) {
+                    if (bgm.masterGain) bgm.masterGain.gain.rampTo(0, 0.15);
+                } else if (gameState.started) {
+                    const targetTrack = gameState.won ? 'finale' : `stage${gameState.currentStage}`;
+                    setBgmTrack(targetTrack, false);
                 }
             } catch (e) {}
         }
@@ -1566,14 +1955,22 @@
                 badge.textContent = st.name;
                 badge.style.borderLeftColor = st.color;
             }
-            if (st.num > gameState.currentStage && gameState.started && !gameState.won) {
-                gameState.currentStage = st.num;
-                const tips = {
-                    2: '2단계 진입! 넉백 장애물을 피하고 민트색 점프 발판을 활용하세요!',
-                    3: '3단계 진입! 2배 확장 구간 — 공중 점프 틈 3곳과 기우는 발판·비행체·고드름을 넘으세요!',
-                    4: '4단계 진입! 정상까지 모든 땅이 좌우로 기웁니다 — 균형을 잡고 트리 꼭대기에 왕별을 달아주세요!'
-                };
-                if (tips[st.num]) showToast(tips[st.num], st.num >= 3 ? 'tone-danger' : 'tone-turbo');
+            if (gameState.started && !gameState.won) {
+                const prevStage = gameState.currentStage;
+                if (st.num !== prevStage) {
+                    gameState.currentStage = st.num;
+                    setBgmTrack(`stage${st.num}`, false);
+                    if (st.num > prevStage) {
+                        const tips = {
+                            2: '2단계 진입! ♪ 데크 더 홀스 팝 (135 BPM) — 넉백 선물과 점프대를 공략하세요!',
+                            3: '3단계 진입! ♪ 기쁘다 구주 오셨네 팝 (150 BPM) — 공중 점프 틈 3곳·기울기·비행체·고드름!',
+                            4: '4단계 진입! ♪ 징글벨 +1키 하이퍼 팝 (166 BPM) — 정상까지 모든 땅이 좌우로 기웁니다!'
+                        };
+                        if (tips[st.num]) showToast(tips[st.num], st.num >= 3 ? 'tone-danger' : 'tone-turbo');
+                    }
+                } else if (gameState.soundEnabled && bgm.trackId !== `stage${st.num}`) {
+                    setBgmTrack(`stage${st.num}`, false);
+                }
             }
         }
 
@@ -3307,6 +3704,7 @@
             finale.flyingStar.position.copy(startWorldPos);
             scene.add(finale.flyingStar);
 
+            stopBgm(false);
             playSound('starFly');
             spawnBurstParticles(startWorldPos, 0xfef08a, 24, 9.0, 1.1);
         }
@@ -3354,6 +3752,7 @@
                 scene.add(finale.shockRing);
 
                 playSound('win');
+                setBgmTrack('finale', false);
                 triggerCameraShake(0.45, 0.35);
                 spawnBurstParticles(finale.starTargetPos, 0xfde047, 45, 15, 1.4);
                 spawnBurstParticles(finale.starTargetPos.clone().add(new THREE.Vector3(-4, 2, 2)), 0xf43f5e, 32, 13, 1.2);
@@ -4008,6 +4407,9 @@
         function setControlInput(ctrl, active) {
             if (!gameState.started || gameState.won) return;
             if (!canLocalUserControl(ctrl)) return;
+            if (active && gameState.soundEnabled && typeof Tone !== 'undefined' && Tone.context.state !== 'running') {
+                Tone.start().then(() => syncBgmMuteState()).catch(() => {});
+            }
 
             const wasActive = !!input[ctrl];
             if (net.mode === 'guest') {
@@ -4037,6 +4439,7 @@
         function startGame(isGuestTriggered = false) {
             initAudio();
             resetFinaleCinematic();
+            setBgmTrack('stage1', false);
             if (!isGuestTriggered) {
                 gameState.hardcore = !!document.getElementById('opt-hardcore').checked;
                 gameState.shuffleRoles = !!document.getElementById('opt-shuffle').checked;
@@ -4181,10 +4584,12 @@
             document.getElementById('btn-sound').addEventListener('click', () => {
                 gameState.soundEnabled = !gameState.soundEnabled;
                 document.getElementById('sound-icon').textContent = gameState.soundEnabled ? '음향' : '음소거';
+                syncBgmMuteState();
             });
 
             const openMenu = () => {
                 gameState.started = false;
+                stopBgm(true);
                 resetFinaleCinematic();
                 document.getElementById('victory-overlay').classList.add('hidden');
                 document.getElementById('hud-top').classList.add('hidden');
@@ -4201,6 +4606,15 @@
             document.getElementById('btn-share-record').addEventListener('click', async () => {
                 if (gameState.lastVictoryText && await copyTextSafe(gameState.lastVictoryText)) {
                     showToast('완주 기록이 복사되었습니다', 'tone-ok');
+                }
+            });
+
+            document.addEventListener('visibilitychange', () => {
+                if (!bgm.initialized) return;
+                if (document.hidden) {
+                    if (bgm.masterGain) bgm.masterGain.gain.rampTo(0, 0.15);
+                } else if (gameState.soundEnabled && gameState.started) {
+                    syncBgmMuteState();
                 }
             });
 
