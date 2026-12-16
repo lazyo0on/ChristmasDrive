@@ -453,9 +453,14 @@
             gap: 1px;
             cursor: pointer;
             touch-action: none;
+            -webkit-touch-callout: none;
+            -webkit-tap-highlight-color: transparent;
             transition: transform 0.06s ease, background 0.09s ease, border-color 0.09s ease;
         }
-        .key-cap.active, .key-cap:active {
+        .key-cap * {
+            pointer-events: none;
+        }
+        .key-cap.active {
             transform: translateY(2px);
             border-bottom-width: 1px;
             background: var(--gold);
@@ -4664,26 +4669,122 @@
                 if (ctrl) setControlInput(ctrl, false);
             });
 
-            // 모바일 완벽 멀티터치 지원 Pointer Events (왼손 조향 + 오른손 가속 동시 입력!)
-            document.querySelectorAll('[data-ctrl]').forEach(btn => {
-                const ctrl = btn.getAttribute('data-ctrl');
-                const activePointers = new Set();
-                btn.addEventListener('pointerdown', (e) => {
+            // 모바일 완벽 멀티터치 + 눌림 고착(Sticky) 원천 차단 컨트롤러
+            // - 터치 기기: e.touches(실제 화면에 닿아 있는 손가락 전체 목록) 기준으로 매 프레임 상태 동기화 -> 한 번 탭 후 꾹 눌림 고착 불가!
+            // - 데스크톱 마우스/펜: window 레벨 pointerup/pointercancel로 어디서 떼든 100% 해제!
+            const ctrlButtons = Array.from(document.querySelectorAll('[data-ctrl]'));
+            const touchActiveCtrls = new Set();
+            const mousePointerCtrls = new Map(); // pointerId -> ctrl
+            let hasSeenTouchEvent = false;
+
+            const findCtrlAtPoint = (x, y) => {
+                for (let i = 0; i < ctrlButtons.length; i++) {
+                    const r = ctrlButtons[i].getBoundingClientRect();
+                    if (r.width > 0 && r.height > 0 && x >= r.left - 3 && x <= r.right + 3 && y >= r.top - 3 && y <= r.bottom + 3) {
+                        return ctrlButtons[i].getAttribute('data-ctrl');
+                    }
+                }
+                return null;
+            };
+
+            const syncTouchControls = (touches) => {
+                const nextCtrls = new Set();
+                for (let i = 0; i < touches.length; i++) {
+                    const t = touches[i];
+                    const c = findCtrlAtPoint(t.clientX, t.clientY);
+                    if (c) nextCtrls.add(c);
+                }
+                // 이전에는 눌려 있었지만 지금은 손가락이 떨어진 버튼 즉시 해제
+                touchActiveCtrls.forEach(c => {
+                    if (!nextCtrls.has(c)) {
+                        touchActiveCtrls.delete(c);
+                        setControlInput(c, false);
+                    }
+                });
+                // 새로 눌린 버튼 활성화
+                nextCtrls.forEach(c => {
+                    if (!touchActiveCtrls.has(c)) {
+                        touchActiveCtrls.add(c);
+                        setControlInput(c, true);
+                    }
+                });
+            };
+
+            const releaseAllVirtualControls = () => {
+                touchActiveCtrls.forEach(c => setControlInput(c, false));
+                touchActiveCtrls.clear();
+                const ctrlsToClear = new Set(mousePointerCtrls.values());
+                mousePointerCtrls.clear();
+                ctrlsToClear.forEach(c => setControlInput(c, false));
+            };
+
+            const hudBottomEl = document.getElementById('hud-bottom');
+            hudBottomEl.addEventListener('contextmenu', (e) => e.preventDefault());
+
+            // 1) 모바일/태블릿 네이티브 멀티터치 (touchstart / touchmove / touchend / touchcancel)
+            ctrlButtons.forEach(btn => {
+                btn.addEventListener('touchstart', (e) => {
+                    hasSeenTouchEvent = true;
                     e.preventDefault();
-                    try { btn.setPointerCapture(e.pointerId); } catch (err) {}
-                    activePointers.add(e.pointerId);
+                    syncTouchControls(e.touches);
+                }, { passive: false });
+
+                btn.addEventListener('touchmove', (e) => {
+                    hasSeenTouchEvent = true;
+                    e.preventDefault();
+                    syncTouchControls(e.touches);
+                }, { passive: false });
+
+                btn.addEventListener('touchend', (e) => {
+                    hasSeenTouchEvent = true;
+                    e.preventDefault();
+                    syncTouchControls(e.touches);
+                }, { passive: false });
+
+                btn.addEventListener('touchcancel', (e) => {
+                    hasSeenTouchEvent = true;
+                    e.preventDefault();
+                    syncTouchControls(e.touches);
+                }, { passive: false });
+
+                // 2) 데스크톱 마우스/펜 입력 (터치 이벤트와 중복 방지)
+                btn.addEventListener('pointerdown', (e) => {
+                    if (e.pointerType === 'touch' || hasSeenTouchEvent) return;
+                    e.preventDefault();
+                    const ctrl = btn.getAttribute('data-ctrl');
+                    mousePointerCtrls.set(e.pointerId, ctrl);
                     setControlInput(ctrl, true);
                 });
-                const release = (e) => {
-                    activePointers.delete(e.pointerId);
-                    if (activePointers.size === 0) setControlInput(ctrl, false);
-                };
-                btn.addEventListener('pointerup', release);
-                btn.addEventListener('pointercancel', release);
-                btn.addEventListener('lostpointercapture', release);
             });
 
-            document.getElementById('key-boost').addEventListener('pointerdown', (e) => {
+            // 손가락이 버튼 바깥으로 미끄러져 떼어져도 무조건 해제되도록 window 전역 감지
+            window.addEventListener('touchend', (e) => {
+                if (touchActiveCtrls.size > 0) syncTouchControls(e.touches);
+            }, { passive: true });
+            window.addEventListener('touchcancel', (e) => {
+                if (touchActiveCtrls.size > 0) syncTouchControls(e.touches);
+            }, { passive: true });
+
+            const releaseMousePointer = (e) => {
+                const ctrl = mousePointerCtrls.get(e.pointerId);
+                if (!ctrl) return;
+                mousePointerCtrls.delete(e.pointerId);
+                let stillHeld = false;
+                mousePointerCtrls.forEach(v => { if (v === ctrl) stillHeld = true; });
+                if (!stillHeld) setControlInput(ctrl, false);
+            };
+            window.addEventListener('pointerup', releaseMousePointer);
+            window.addEventListener('pointercancel', releaseMousePointer);
+            window.addEventListener('blur', releaseAllVirtualControls);
+
+            const boostBtn = document.getElementById('key-boost');
+            boostBtn.addEventListener('touchstart', (e) => {
+                hasSeenTouchEvent = true;
+                e.preventDefault();
+                triggerRandomBooster();
+            }, { passive: false });
+            boostBtn.addEventListener('pointerdown', (e) => {
+                if (e.pointerType === 'touch' || hasSeenTouchEvent) return;
                 e.preventDefault();
                 triggerRandomBooster();
             });
@@ -4726,12 +4827,13 @@
             });
 
             const endCanvasPointer = (e) => {
+                if (!canvasPointers.has(e.pointerId)) return;
                 canvasPointers.delete(e.pointerId);
                 if (canvasPointers.size < 2) camCtrl.pinchDist = 0;
                 if (canvasPointers.size === 0) camCtrl.dragging = false;
             };
-            canvasEl.addEventListener('pointerup', endCanvasPointer);
-            canvasEl.addEventListener('pointercancel', endCanvasPointer);
+            window.addEventListener('pointerup', endCanvasPointer);
+            window.addEventListener('pointercancel', endCanvasPointer);
 
             canvasEl.addEventListener('wheel', (e) => {
                 camCtrl.distance = Math.max(8, Math.min(28, camCtrl.distance + e.deltaY * 0.012));
