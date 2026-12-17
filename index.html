@@ -2424,27 +2424,41 @@
                 statusEl.textContent = '기록을 등록하는 중…';
             }
 
-            saveLocalRecord(payload);
-            leaderboardState.submittedForCurrentRun = true;
-
+            let postOk = false;
             if (LEADERBOARD_CONFIG.APPS_SCRIPT_URL) {
                 try {
-                    await fetch(LEADERBOARD_CONFIG.APPS_SCRIPT_URL, {
+                    const res = await fetch(LEADERBOARD_CONFIG.APPS_SCRIPT_URL, {
                         method: 'POST',
-                        mode: 'no-cors',
+                        redirect: 'follow',
                         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                         body: JSON.stringify(payload)
                     });
-                } catch (e) {}
+                    if (res.ok) {
+                        const json = await res.json().catch(() => null);
+                        postOk = !json || json.ok !== false;
+                    }
+                } catch (e) {
+                    postOk = false;
+                }
             }
 
-            setTimeout(() => loadLeaderboard(), 650);
-            await loadLeaderboard();
-            if (inputEl) inputEl.disabled = true;
-            if (btnEl) btnEl.textContent = '등록 완료';
-            if (statusEl) {
-                statusEl.className = 'score-submit-status';
-                statusEl.textContent = `✓ [${team}] ${payload.record} 등록 완료!`;
+            if (postOk) {
+                saveLocalRecord(payload);
+                leaderboardState.submittedForCurrentRun = true;
+                setTimeout(() => loadLeaderboard(), 650);
+                await loadLeaderboard();
+                if (inputEl) inputEl.disabled = true;
+                if (btnEl) btnEl.textContent = '등록 완료';
+                if (statusEl) {
+                    statusEl.className = 'score-submit-status';
+                    statusEl.textContent = `✓ [${team}] ${payload.record} 등록 완료!`;
+                }
+            } else {
+                if (btnEl) btnEl.disabled = false;
+                if (statusEl) {
+                    statusEl.className = 'score-submit-status warn';
+                    statusEl.textContent = '등록에 실패했습니다. 잠시 후 다시 시도해 주세요.';
+                }
             }
         }
 
@@ -4679,6 +4693,19 @@
             return gameState.seatOwners[ctrl] === roleId;
         }
 
+        function formatPeerError(err, isHost) {
+            const type = (err && err.type) ? String(err.type) : 'unknown';
+            if (type === 'peer-unavailable') return '방을 찾을 수 없습니다 · 방 코드를 확인하세요';
+            if (type === 'unavailable-id') return '방 코드가 중복되었습니다 · 다시 시도해주세요';
+            if (type === 'browser-incompatible' || type === 'webrtc') {
+                return '이 브라우저에서 멀티플레이가 제한됩니다 · Chrome/Safari로 열어주세요';
+            }
+            if (type === 'network' || type === 'server-error' || type === 'socket-error' || type === 'socket-closed' || type === 'disconnected') {
+                return '서버 연결 차단 · Wi-Fi 방화벽/VPN을 끄거나 모바일 데이터로 시도하세요';
+            }
+            return `${isHost ? '방 생성' : '방 접속'} 오류 (${type})`;
+        }
+
         function createOnlineRoom() {
             if (typeof Peer === 'undefined') {
                 showToast('PeerJS 로딩 실패 · 네트워크를 확인해주세요', 'tone-danger');
@@ -4690,10 +4717,12 @@
             net.myRole = 'P1';
             net.roomCode = code;
 
-            net.peer = new Peer(ROOM_PREFIX + code, PEER_CONFIG);
+            const myPeer = new Peer(ROOM_PREFIX + code, PEER_CONFIG);
+            net.peer = myPeer;
             showToast('팀 방 생성 중…', 'tone-ice');
 
-            net.peer.on('open', () => {
+            myPeer.on('open', () => {
+                if (net.peer !== myPeer) return;
                 document.getElementById('online-setup').classList.add('hidden');
                 document.getElementById('online-lobby').classList.remove('hidden');
                 document.getElementById('lobby-host-controls').classList.remove('hidden');
@@ -4705,7 +4734,8 @@
                 showToast(net.hideCode ? '방 생성 완료 · 초대 링크를 복사하세요' : `방 코드 [${code}] 생성 완료`, 'tone-ok');
             });
 
-            net.peer.on('connection', (conn) => {
+            myPeer.on('connection', (conn) => {
+                if (net.peer !== myPeer) return;
                 const availableRole = ['P2', 'P3', 'P4'].find(r => !net.clients[r]);
                 if (!availableRole) {
                     conn.on('open', () => { conn.send({ type: 'full' }); setTimeout(() => conn.close(), 300); });
@@ -4715,12 +4745,14 @@
                 net.clients[availableRole] = conn;
 
                 conn.on('open', () => {
+                    if (net.peer !== myPeer) return;
                     conn.send({ type: 'assign', role: conn._role, roomCode: net.roomCode });
                     broadcastLobbyStatus();
                     showToast(`${ROLE_META[conn._role].name} 탑승 완료`, 'tone-ok');
                 });
 
                 conn.on('data', (data) => {
+                    if (net.peer !== myPeer) return;
                     if (data.type === 'input') {
                         if (!canRoleControl(conn._role, data.ctrl)) return;
                         const wasActive = !!input[data.ctrl];
@@ -4752,6 +4784,7 @@
                 });
 
                 conn.on('close', () => {
+                    if (net.peer !== myPeer) return;
                     const leftRole = conn._role;
                     if (net.clients[leftRole] === conn) delete net.clients[leftRole];
                     const ownedSeat = getSeatForRole(leftRole);
@@ -4763,8 +4796,9 @@
                 });
             });
 
-            net.peer.on('error', () => {
-                showToast('방 생성 오류 · 다시 시도해주세요', 'tone-danger');
+            myPeer.on('error', (err) => {
+                if (net.peer !== myPeer) return;
+                showToast(formatPeerError(err, true), 'tone-danger');
                 leaveOnlineRoom();
             });
         }
@@ -4779,14 +4813,17 @@
             leaveOnlineRoom();
             net.mode = 'guest';
             net.roomCode = rawCode;
-            net.peer = new Peer(PEER_CONFIG);
+            const myPeer = new Peer(PEER_CONFIG);
+            net.peer = myPeer;
             showToast(`[${rawCode}] 차량 연결 중…`, 'tone-ice');
 
-            net.peer.on('open', () => {
-                const conn = net.peer.connect(ROOM_PREFIX + rawCode);
+            myPeer.on('open', () => {
+                if (net.peer !== myPeer) return;
+                const conn = myPeer.connect(ROOM_PREFIX + rawCode);
                 net.hostConn = conn;
 
                 conn.on('data', (data) => {
+                    if (net.peer !== myPeer) return;
                     if (data.type === 'full') {
                         showToast('차량이 이미 4인 만석입니다', 'tone-danger');
                         leaveOnlineRoom();
@@ -4824,19 +4861,23 @@
                 });
 
                 conn.on('close', () => {
+                    if (net.peer !== myPeer) return;
                     showToast('방장과의 연결이 종료되었습니다', 'tone-danger');
                     leaveOnlineRoom();
                 });
             });
 
-            net.peer.on('error', () => {
-                showToast('방을 찾을 수 없습니다 · 코드를 확인하세요', 'tone-danger');
+            myPeer.on('error', (err) => {
+                if (net.peer !== myPeer) return;
+                showToast(formatPeerError(err, false), 'tone-danger');
                 leaveOnlineRoom();
             });
         }
 
         function leaveOnlineRoom() {
-            if (net.peer) { try { net.peer.destroy(); } catch (e) {} net.peer = null; }
+            const oldPeer = net.peer;
+            net.peer = null;
+            if (oldPeer) { try { oldPeer.destroy(); } catch (e) {} }
             net.hostConn = null;
             net.clients = {};
             net.roomCode = '';
