@@ -104,6 +104,23 @@
             pointer-events: none;
             box-shadow: inset 0 0 70px rgba(217, 65, 72, 0.42);
         }
+        @keyframes blizzardDrift {
+            0% { background-position: 0 0, 0 0; }
+            100% { background-position: 240px 320px, -180px 260px; }
+        }
+        #blizzard-vignette {
+            position: fixed;
+            inset: 0;
+            z-index: 11;
+            pointer-events: none;
+            opacity: 0;
+            background:
+                radial-gradient(circle at 50% 48%, rgba(216, 232, 245, 0.22) 10%, rgba(188, 212, 232, 0.62) 64%, rgba(226, 238, 248, 0.88) 100%),
+                repeating-linear-gradient(-22deg, rgba(255, 255, 255, 0.14) 0px, rgba(255, 255, 255, 0.14) 2px, transparent 2px, transparent 26px);
+            backdrop-filter: blur(1.4px);
+            animation: blizzardDrift 1.1s linear infinite;
+            transition: opacity 0.15s linear;
+        }
 
         /* ===== 시네마틱 레터박스 (정상 별 장착 연출) ===== */
         .cine-bar {
@@ -416,6 +433,7 @@
         }
         .status-pill.brake { border-left-color: var(--crimson); color: #ffd5d8; }
         .status-pill.tilt { border-left-color: var(--ice); color: #d8f4ff; }
+        .status-pill.blizzard { border-left-color: #e2f1ff; color: #eff7ff; }
 
         .controls-dock {
             width: 100%;
@@ -605,21 +623,162 @@
             color: var(--ink-dim);
         }
 
-        .stage-preview-bar {
-            display: flex;
-            height: 6px;
-            border-radius: 3px;
-            overflow: hidden;
-            gap: 2px;
-            margin-bottom: 6px;
+        /* 로비 명예의 전당 스코어보드 (스프레드시트 동기화) */
+        .leaderboard-block {
+            margin: 0 0 14px;
+            padding: 10px 0 8px;
+            border-top: 1px solid var(--line);
+            border-bottom: 1px solid var(--line);
         }
-        .stage-preview-labels {
+        .lb-head {
             display: flex;
+            align-items: center;
             justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 7px;
+        }
+        .lb-title {
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.14em;
+            color: var(--gold);
+            text-transform: uppercase;
+        }
+        .lb-head-right {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .lb-sync-meta {
             font-size: 10.5px;
+            color: var(--ink-faint);
+        }
+        .lb-mini-btn {
+            appearance: none;
+            border: 0;
+            background: rgba(246, 239, 228, 0.08);
             color: var(--ink-dim);
+            font-family: inherit;
+            font-size: 10.5px;
+            font-weight: 600;
+            padding: 3px 8px;
+            border-radius: 3px;
+            cursor: pointer;
+        }
+        .lb-mini-btn:hover { background: rgba(246, 239, 228, 0.16); color: var(--ink); }
+        .lb-list {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            max-height: 240px;
+            overflow-y: auto;
+        }
+        .lb-row {
+            display: grid;
+            grid-template-columns: 24px 1fr auto auto;
+            align-items: center;
+            gap: 8px;
+            padding: 5px 4px;
+            border-bottom: 1px solid rgba(246, 239, 228, 0.06);
+            font-size: 12px;
+        }
+        .lb-row:last-child { border-bottom: 0; }
+        .lb-rank {
+            font-weight: 800;
+            font-size: 12px;
+            color: var(--ink-dim);
+            text-align: center;
+        }
+        .lb-row.rank-1 .lb-rank { color: #ffd66b; }
+        .lb-row.rank-2 .lb-rank { color: #d5e2ee; }
+        .lb-row.rank-3 .lb-rank { color: #e2a46c; }
+        .lb-team {
+            font-weight: 700;
+            color: var(--ink);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .lb-diff {
+            font-size: 10px;
+            font-weight: 600;
+            padding: 2px 6px;
+            border-radius: 3px;
+            background: rgba(246, 239, 228, 0.08);
+            color: var(--ink-dim);
+            white-space: nowrap;
+        }
+        .lb-diff.hc { background: rgba(217, 65, 72, 0.22); color: #ffb4b8; }
+        .lb-time {
+            font-weight: 700;
+            font-size: 12.5px;
+            color: var(--gold);
+            text-align: right;
+            min-width: 44px;
+        }
+        .lb-empty {
+            font-size: 11.5px;
+            color: var(--ink-faint);
+            padding: 8px 2px;
+        }
+        .lb-footer {
+            display: flex;
+            justify-content: flex-end;
+            margin-top: 6px;
+        }
+        .lb-more-btn {
+            appearance: none;
+            border: 0;
+            background: none;
+            color: var(--ice);
+            font-family: inherit;
+            font-size: 11.5px;
+            font-weight: 700;
+            padding: 3px 2px;
+            cursor: pointer;
+        }
+        .lb-more-btn:hover { text-decoration: underline; }
+
+        /* 승리 화면 팀명 등록 폼 */
+        .score-submit-box {
+            padding: 12px 0;
+            border-top: 1px solid var(--line);
+            border-bottom: 1px solid var(--line);
             margin-bottom: 14px;
         }
+        .score-submit-label {
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            color: var(--gold);
+            margin-bottom: 7px;
+        }
+        .score-submit-row {
+            display: flex;
+            gap: 8px;
+        }
+        .team-input {
+            flex: 1;
+            min-width: 0;
+            background: rgba(246, 239, 228, 0.07);
+            border: 0;
+            border-bottom: 1px solid var(--line-strong);
+            color: var(--ink);
+            font-family: inherit;
+            font-size: 13.5px;
+            font-weight: 600;
+            padding: 9px 10px;
+            outline: none;
+        }
+        .team-input:focus { border-bottom-color: var(--gold); background: rgba(246, 239, 228, 0.12); }
+        .team-input::placeholder { color: var(--ink-faint); font-weight: 400; }
+        .score-submit-status {
+            margin-top: 6px;
+            font-size: 11px;
+            color: var(--mint);
+            min-height: 15px;
+        }
+        .score-submit-status.warn { color: var(--gold); }
 
         .role-strip {
             display: grid;
@@ -861,12 +1020,13 @@
     <div id="canvas-container"></div>
     <div id="turbo-vignette" class="hidden"></div>
     <div id="brake-vignette" class="hidden"></div>
+    <div id="blizzard-vignette" class="hidden"></div>
 
     <!-- 정상 별 장착 시네마틱 레터박스 & 자막 -->
     <div id="cine-top" class="cine-bar"></div>
     <div id="cine-bottom" class="cine-bar"></div>
     <div id="cine-caption">
-        <div class="cc-sub font-num">SUMMIT CROWNED · 62.0M</div>
+        <div class="cc-sub font-num">SUMMIT CROWNED · 92.0M</div>
         <div class="cc-main">왕별이 크리스마스 트리 꼭대기에 달렸습니다!</div>
     </div>
 
@@ -887,7 +1047,7 @@
             <div class="tel-item">
                 <span class="tel-label">ALTITUDE</span>
                 <span id="altitude-val" class="tel-value gold font-num">0.0m <span style="font-size:11px;opacity:.55">/ 92m</span></span>
-                <span id="stage-badge" class="stage-pill">1단계 · 기본 조작</span>
+                <span id="stage-badge" class="stage-pill">1단계</span>
             </div>
             <div class="tel-item">
                 <span class="tel-label">SPEED</span>
@@ -937,6 +1097,7 @@
     <!-- ==================== 하단 모바일 양손 엄지 + 데스크톱 겸용 컨트롤러 ==================== -->
     <footer id="hud-bottom" class="hidden">
         <div id="turbo-badge" class="status-pill hidden">⚡ 3배 터보 부스터 발동 중!</div>
+        <div id="blizzard-badge" class="status-pill blizzard hidden">❄️ 폭설 · 시야 제한</div>
         <div id="tilt-badge" class="status-pill tilt hidden">기우는 발판 — 반대 방향으로 조향해 버티세요!</div>
         <div id="brake-badge" class="status-pill brake hidden">브레이크 제동 중</div>
 
@@ -996,23 +1157,26 @@
             <div class="eyebrow font-num">MOBILE & WEB 4-SEAT CO-OP · 4 STAGES</div>
             <h1 class="game-title">왕별 자동차<br><span>트리 등반대</span></h1>
             <p class="game-lead">
-                4명이 창밖으로 머리를 내밀고 합승해 4단계(1:2:10:2) 장애물 코스를 넘어
+                4명이 창밖으로 머리를 내밀고 합승해 4단계 장애물 코스를 넘어
                 92m 트리 꼭대기에 왕별을 다는 실시간 협동 드라이빙 게임입니다.
             </p>
 
-            <!-- 4단계 비율 1:2:10:2 시각화 -->
-            <div class="stage-preview-bar" aria-hidden="true">
-                <div style="flex:1;background:#4cc99b"></div>
-                <div style="flex:2;background:#e7be62"></div>
-                <div style="flex:10;background:#d94148"></div>
-                <div style="flex:2;background:#ffbe55"></div>
-            </div>
-            <div class="stage-preview-labels font-num">
-                <span>1단계 기본</span>
-                <span>2단계 점프대</span>
-                <span>3단계 확장·공중점프×3</span>
-                <span>4단계 전원기울기</span>
-            </div>
+            <!-- 명예의 전당 스코어보드 (Google 스프레드시트 동기화 · 기본 TOP 3 / 더보기 TOP 10) -->
+            <section id="lobby-leaderboard" class="leaderboard-block" aria-label="등반 스코어보드">
+                <div class="lb-head">
+                    <span class="lb-title font-num">TOP RECORDS</span>
+                    <div class="lb-head-right">
+                        <span id="lb-sync-meta" class="lb-sync-meta"></span>
+                        <button id="btn-lb-refresh" type="button" class="lb-mini-btn">새로고침</button>
+                    </div>
+                </div>
+                <div id="lb-list" class="lb-list">
+                    <div class="lb-empty">기록을 불러오는 중입니다…</div>
+                </div>
+                <div id="lb-footer" class="lb-footer hidden">
+                    <button id="btn-lb-more" type="button" class="lb-more-btn">더보기 (TOP 10) ▾</button>
+                </div>
+            </section>
 
             <div class="role-strip">
                 <div class="role-col">
@@ -1125,7 +1289,7 @@
     <!-- ==================== 정상 도착 승리 오버레이 ==================== -->
     <div id="victory-overlay" class="hidden">
         <div class="victory-sheet">
-            <div class="eyebrow font-num">SUMMIT CROWNED · 62.0M</div>
+            <div class="eyebrow font-num">SUMMIT CROWNED · 92.0M</div>
             <h2>트리 정상 왕별 장착 완료</h2>
             <div id="victory-mode-tag">일반 모드</div>
 
@@ -1146,6 +1310,16 @@
 
             <div id="victory-awards"></div>
 
+            <!-- 완주 팀명 입력 & 스프레드시트 기록 등록 -->
+            <div id="score-submit-box" class="score-submit-box">
+                <div class="score-submit-label">명예의 전당 기록 등록</div>
+                <div class="score-submit-row">
+                    <input id="input-team-name" type="text" maxlength="16" class="team-input" placeholder="팀명을 입력하세요 (최대 16자)">
+                    <button id="btn-submit-score" type="button" class="btn-secondary">등록</button>
+                </div>
+                <div id="score-submit-status" class="score-submit-status"></div>
+            </div>
+
             <div class="victory-btns">
                 <button id="btn-share-record" type="button" class="btn-primary gold">완주 기록 복사해서 공유</button>
                 <div class="victory-btn-row">
@@ -1165,6 +1339,33 @@
         const ROOM_PREFIX = 'XMASDRIVE2026-';
         const IS_MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth < 768;
 
+        // Google 스프레드시트 스코어보드 연동 설정 (A: 일시, B: 팀명, C: 기록, D: 난이도)
+        const LEADERBOARD_CONFIG = {
+            SHEET_ID: '1oeX5efePnQyVUUarlUbLX_BgH1_klz6t4aUOmAcI64Y',
+            SHEET_GID: '0',
+            APPS_SCRIPT_URL: 'https://script.google.com/macros/s/AKfycby4G0GkgBEh7284tGAliYNt5kWjhmhe_IgXVyjEsaFje0vvmGrs-G2ztoJosT8t0ruPNQ/exec',
+            LOCAL_STORAGE_KEY: 'starlight_drive_records_v1'
+        };
+
+        const leaderboardState = {
+            records: [],
+            expanded: false,
+            loading: false,
+            submittedForCurrentRun: false
+        };
+
+        // 3단계 폭설 이벤트 상태 (10~15초 간격 랜덤 발생 · 시야 제한)
+        const blizzard = {
+            active: false,
+            intensity: 0,
+            nextAt: 0,
+            endsAt: 0,
+            wasInStage3: false,
+            clearBgColor: new THREE.Color(0x0a1622),
+            stormBgColor: new THREE.Color(0xb8cde0),
+            workColor: new THREE.Color(0x0a1622)
+        };
+
         const ROLE_IDS = ['P1', 'P2', 'P3', 'P4'];
         const ROLE_META = {
             P1: { idx: 0, tag: 'P1', name: 'P1 산타', color: '#e85d68' },
@@ -1179,10 +1380,10 @@
             reverse: { label: '후진(S)+브레이크', short: '▼ 후진' }
         };
         const STAGE_INFO = [
-            { num: 1, name: '1단계 · 기본 조작',          color: '#4cc99b', minY: 0,    maxY: 6.8 },
-            { num: 2, name: '2단계 · 넉백 & 점프대',       color: '#e7be62', minY: 6.8,  maxY: 18.8 },
-            { num: 3, name: '3단계 · 확장 혼돈(공중점프×3)', color: '#e85d68', minY: 18.8, maxY: 79.0 },
-            { num: 4, name: '4단계 · 전원 기울기 정상',     color: '#ffbe55', minY: 79.0, maxY: 96.0 }
+            { num: 1, name: '1단계', color: '#4cc99b', minY: 0,    maxY: 6.8 },
+            { num: 2, name: '2단계', color: '#e7be62', minY: 6.8,  maxY: 18.8 },
+            { num: 3, name: '3단계', color: '#e85d68', minY: 18.8, maxY: 79.0 },
+            { num: 4, name: '4단계', color: '#ffbe55', minY: 79.0, maxY: 96.0 }
         ];
         const FALL_QUIPS = [
             '운전대 잡은 사람 누구야?!',
@@ -1720,9 +1921,6 @@
                 if (bgm.masterGain) {
                     bgm.masterGain.gain.rampTo(0.36, 0.25);
                 }
-                if (announce && changed) {
-                    showToast(`♪ BGM 전환 · ${tr.title}`, 'tone-ice');
-                }
             } catch (e) {}
         }
 
@@ -1791,6 +1989,11 @@
                     synth.triggerAttackRelease('A3', '16n', now);
                     synth.triggerAttackRelease('F3', '16n', now + 0.09);
                     synth.triggerAttackRelease('C3', '8n', now + 0.18);
+                } else if (type === 'blizzard') {
+                    if (bgm.sleigh) {
+                        bgm.sleigh.triggerAttackRelease('4n', now);
+                        bgm.sleigh.triggerAttackRelease('4n', now + 0.18);
+                    }
                 } else if (type === 'starFly') {
                     ['C5', 'E5', 'G5', 'B5', 'C6'].forEach((n, i) => fanfareSynth.triggerAttackRelease(n, '8n', now + i * 0.16));
                 } else if (type === 'win') {
@@ -1961,21 +2164,368 @@
                 badge.style.borderLeftColor = st.color;
             }
             if (gameState.started && !gameState.won) {
-                const prevStage = gameState.currentStage;
-                if (st.num !== prevStage) {
+                if (st.num !== gameState.currentStage) {
                     gameState.currentStage = st.num;
                     setBgmTrack(`stage${st.num}`, false);
-                    if (st.num > prevStage) {
-                        const tips = {
-                            2: '2단계 진입! ♪ 데크 더 홀스 팝 (135 BPM) — 넉백 선물과 점프대를 공략하세요!',
-                            3: '3단계 진입! ♪ 기쁘다 구주 오셨네 팝 (150 BPM) — 공중 점프 틈 3곳·기울기·비행체·고드름!',
-                            4: '4단계 진입! ♪ 징글벨 +1키 하이퍼 팝 (166 BPM) — 정상까지 모든 땅이 좌우로 기웁니다!'
-                        };
-                        if (tips[st.num]) showToast(tips[st.num], st.num >= 3 ? 'tone-danger' : 'tone-turbo');
-                    }
                 } else if (gameState.soundEnabled && bgm.trackId !== `stage${st.num}`) {
                     setBgmTrack(`stage${st.num}`, false);
                 }
+            }
+        }
+
+        // =========================================================================
+        // 3.5. Google 스프레드시트 연동 스코어보드 (A: 일시, B: 팀명, C: 기록, D: 난이도)
+        // =========================================================================
+        function escapeHtml(str) {
+            return String(str || '').replace(/[&<>"']/g, ch => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[ch]));
+        }
+
+        function formatNowDateTime() {
+            const d = new Date();
+            const pad = (n) => String(n).padStart(2, '0');
+            return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        }
+
+        function parseRecordToSeconds(val) {
+            if (val === null || val === undefined) return Infinity;
+            if (typeof val === 'number' && isFinite(val)) {
+                // Google Sheets에서 시간 서식이 0~1 소수(일 단위)로 오는 경우
+                if (val > 0 && val < 1) return Math.round(val * 86400);
+                return val;
+            }
+            const s = String(val).trim();
+            if (!s) return Infinity;
+            // Google Visualization Date(1899,11,30,0,3,42) 형태 처리
+            const dm = /Date\(\d+,\d+,\d+,(\d+),(\d+),(\d+)\)/.exec(s);
+            if (dm) {
+                const h = Number(dm[1]), m = Number(dm[2]), sec = Number(dm[3]);
+                return h * 3600 + m * 60 + sec;
+            }
+            const hms = /^(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/.exec(s);
+            if (hms) return Number(hms[1]) * 3600 + Number(hms[2]) * 60 + Number(hms[3]);
+            const ms = /^(\d+):(\d{1,2}(?:\.\d+)?)$/.exec(s);
+            if (ms) return Number(ms[1]) * 60 + Number(ms[2]);
+            const num = parseFloat(s.replace(/[^\d.]/g, ''));
+            return isFinite(num) ? num : Infinity;
+        }
+
+        function formatSecondsAsClock(sec) {
+            if (!isFinite(sec) || sec < 0) return '--:--';
+            const total = Math.round(sec);
+            const m = Math.floor(total / 60);
+            const s = total % 60;
+            return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        }
+
+        function getLocalSavedRecords() {
+            try {
+                const raw = localStorage.getItem(LEADERBOARD_CONFIG.LOCAL_STORAGE_KEY);
+                const parsed = raw ? JSON.parse(raw) : [];
+                return Array.isArray(parsed) ? parsed : [];
+            } catch (e) {
+                return [];
+            }
+        }
+
+        function saveLocalRecord(rec) {
+            try {
+                const list = getLocalSavedRecords();
+                list.push(rec);
+                localStorage.setItem(LEADERBOARD_CONFIG.LOCAL_STORAGE_KEY, JSON.stringify(list.slice(-50)));
+            } catch (e) {}
+        }
+
+        function normalizeScoreRow(dateVal, teamVal, recordVal, diffVal) {
+            const team = String(teamVal || '').trim();
+            const rawRec = String(recordVal || '').trim();
+            if (!team || !rawRec) return null;
+            if (team === '팀명' || rawRec === '기록') return null;
+            const seconds = parseRecordToSeconds(recordVal);
+            if (!isFinite(seconds) || seconds <= 0) return null;
+            const displayTime = /^\d+:\d{2}/.test(rawRec) ? rawRec.slice(0, 5) : formatSecondsAsClock(seconds);
+            return {
+                date: String(dateVal || '').trim(),
+                team,
+                record: displayTime,
+                seconds,
+                difficulty: String(diffVal || '일반').trim() || '일반'
+            };
+        }
+
+        function parseGvizTable(gvizObj) {
+            const rows = (gvizObj && gvizObj.table && Array.isArray(gvizObj.table.rows)) ? gvizObj.table.rows : [];
+            const out = [];
+            for (let i = 0; i < rows.length; i++) {
+                const c = rows[i].c || [];
+                const cellVal = (idx) => {
+                    if (!c[idx]) return '';
+                    return (c[idx].f !== undefined && c[idx].f !== null && String(c[idx].f).trim() !== '')
+                        ? c[idx].f
+                        : (c[idx].v !== undefined && c[idx].v !== null ? c[idx].v : '');
+                };
+                const item = normalizeScoreRow(cellVal(0), cellVal(1), cellVal(2), cellVal(3));
+                if (item) out.push(item);
+            }
+            return out;
+        }
+
+        function fetchGvizJsonp(sheetId, gid) {
+            return new Promise((resolve, reject) => {
+                const cbName = '__lbSheetCb_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
+                const script = document.createElement('script');
+                const timer = setTimeout(() => { cleanup(); reject(new Error('timeout')); }, 7000);
+                const cleanup = () => {
+                    clearTimeout(timer);
+                    try { delete window[cbName]; } catch (e) { window[cbName] = undefined; }
+                    if (script.parentNode) script.parentNode.removeChild(script);
+                };
+                window[cbName] = (resp) => { cleanup(); resolve(parseGvizTable(resp)); };
+                script.onerror = () => { cleanup(); reject(new Error('jsonp_error')); };
+                script.src = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=responseHandler:${cbName}&gid=${gid}&_=${Date.now()}`;
+                document.head.appendChild(script);
+            });
+        }
+
+        async function fetchSheetRecords() {
+            // 1) Apps Script URL이 설정되어 있으면 JSON GET 우선 시도
+            if (LEADERBOARD_CONFIG.APPS_SCRIPT_URL) {
+                try {
+                    const res = await fetch(`${LEADERBOARD_CONFIG.APPS_SCRIPT_URL}?t=${Date.now()}`);
+                    if (res.ok) {
+                        const data = await res.json();
+                        const arr = Array.isArray(data) ? data : (Array.isArray(data.records) ? data.records : []);
+                        const parsed = arr.map(r => normalizeScoreRow(r.date || r[0], r.team || r[1], r.record || r[2], r.difficulty || r[3])).filter(Boolean);
+                        return { records: parsed };
+                    }
+                } catch (e) {}
+            }
+            // 2) Google Visualization public endpoint (CORS fetch -> JSONP fallback)
+            const gvizUrl = `https://docs.google.com/spreadsheets/d/${LEADERBOARD_CONFIG.SHEET_ID}/gviz/tq?tqx=out:json&gid=${LEADERBOARD_CONFIG.SHEET_GID}&_=${Date.now()}`;
+            try {
+                const res = await fetch(gvizUrl);
+                if (res.ok) {
+                    const txt = await res.text();
+                    const m = /setResponse\(([\s\S]+)\);?\s*$/.exec(txt);
+                    if (m) return { records: parseGvizTable(JSON.parse(m[1])) };
+                }
+            } catch (e) {}
+            try {
+                const jsonpRows = await fetchGvizJsonp(LEADERBOARD_CONFIG.SHEET_ID, LEADERBOARD_CONFIG.SHEET_GID);
+                return { records: jsonpRows };
+            } catch (e) {
+                return { records: [] };
+            }
+        }
+
+        function mergeAndSortRecords(sheetRecords, localRecords) {
+            const seen = new Set();
+            const merged = [];
+            [...sheetRecords, ...localRecords].forEach(r => {
+                const norm = normalizeScoreRow(r.date, r.team, r.record, r.difficulty);
+                if (!norm) return;
+                const key = `${norm.team}|${norm.record}|${norm.difficulty}|${norm.date.slice(0, 16)}`;
+                if (seen.has(key)) return;
+                seen.add(key);
+                merged.push(norm);
+            });
+            merged.sort((a, b) => a.seconds - b.seconds);
+            return merged;
+        }
+
+        function renderLeaderboard() {
+            const listEl = document.getElementById('lb-list');
+            const footerEl = document.getElementById('lb-footer');
+            const moreBtn = document.getElementById('btn-lb-more');
+            if (!listEl) return;
+
+            const topTen = leaderboardState.records.slice(0, 10);
+            if (topTen.length === 0) {
+                listEl.innerHTML = '<div class="lb-empty">아직 완주 기록이 없습니다 — 첫 번째 팀이 되어보세요!</div>';
+                if (footerEl) footerEl.classList.add('hidden');
+                return;
+            }
+
+            const limit = leaderboardState.expanded ? Math.min(10, topTen.length) : Math.min(3, topTen.length);
+            const slice = topTen.slice(0, limit);
+            listEl.innerHTML = slice.map((item, idx) => {
+                const rank = idx + 1;
+                const isHc = item.difficulty.includes('하드코어');
+                return `
+                    <div class="lb-row rank-${rank}">
+                        <span class="lb-rank font-num">${rank}</span>
+                        <span class="lb-team" title="${escapeHtml(item.team)} (${escapeHtml(item.date)})">${escapeHtml(item.team)}</span>
+                        <span class="lb-diff ${isHc ? 'hc' : ''}">${escapeHtml(item.difficulty)}</span>
+                        <span class="lb-time font-num">${escapeHtml(item.record)}</span>
+                    </div>
+                `;
+            }).join('');
+
+            if (footerEl && moreBtn) {
+                const hasMore = topTen.length > 3;
+                footerEl.classList.toggle('hidden', !hasMore);
+                moreBtn.textContent = leaderboardState.expanded
+                    ? '접기 (TOP 3) ▴'
+                    : `더보기 (TOP ${topTen.length}) ▾`;
+            }
+        }
+
+        async function loadLeaderboard() {
+            const metaEl = document.getElementById('lb-sync-meta');
+            if (leaderboardState.loading) return;
+            leaderboardState.loading = true;
+            if (metaEl) metaEl.textContent = '';
+            try {
+                const localRecs = getLocalSavedRecords();
+                const remote = await fetchSheetRecords();
+                leaderboardState.records = mergeAndSortRecords(remote.records, localRecs);
+                renderLeaderboard();
+                if (metaEl) metaEl.textContent = leaderboardState.records.length > 0 ? `${leaderboardState.records.length}팀` : '';
+            } catch (e) {
+                leaderboardState.records = mergeAndSortRecords([], getLocalSavedRecords());
+                renderLeaderboard();
+                if (metaEl) metaEl.textContent = leaderboardState.records.length > 0 ? `${leaderboardState.records.length}팀` : '';
+            } finally {
+                leaderboardState.loading = false;
+            }
+        }
+
+        async function submitVictoryScore() {
+            if (leaderboardState.submittedForCurrentRun) return;
+            const inputEl = document.getElementById('input-team-name');
+            const btnEl = document.getElementById('btn-submit-score');
+            const statusEl = document.getElementById('score-submit-status');
+            const summary = gameState.lastVictorySummary;
+            if (!inputEl || !summary) return;
+
+            const team = inputEl.value.trim();
+            if (!team) {
+                if (statusEl) {
+                    statusEl.className = 'score-submit-status warn';
+                    statusEl.textContent = '팀명을 입력한 뒤 등록해 주세요.';
+                }
+                inputEl.focus();
+                return;
+            }
+
+            const diffParts = [summary.hardcore ? '하드코어' : '일반'];
+            if (summary.shuffleRoles) diffParts.push('셔플');
+            const payload = {
+                date: formatNowDateTime(),
+                team,
+                record: `${summary.mins}:${summary.secs}`,
+                difficulty: diffParts.join(' · ')
+            };
+
+            if (btnEl) btnEl.disabled = true;
+            if (statusEl) {
+                statusEl.className = 'score-submit-status';
+                statusEl.textContent = '기록을 등록하는 중…';
+            }
+
+            saveLocalRecord(payload);
+            leaderboardState.submittedForCurrentRun = true;
+
+            if (LEADERBOARD_CONFIG.APPS_SCRIPT_URL) {
+                try {
+                    await fetch(LEADERBOARD_CONFIG.APPS_SCRIPT_URL, {
+                        method: 'POST',
+                        mode: 'no-cors',
+                        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                        body: JSON.stringify(payload)
+                    });
+                } catch (e) {}
+            }
+
+            setTimeout(() => loadLeaderboard(), 650);
+            await loadLeaderboard();
+            if (inputEl) inputEl.disabled = true;
+            if (btnEl) btnEl.textContent = '등록 완료';
+            if (statusEl) {
+                statusEl.className = 'score-submit-status';
+                statusEl.textContent = `✓ [${team}] ${payload.record} 등록 완료!`;
+            }
+        }
+
+        // =========================================================================
+        // 3.6. 3단계 폭설 이벤트 컨트롤러 (10~15초 랜덤 간격 · 시야 제한)
+        // =========================================================================
+        function resetBlizzard() {
+            blizzard.active = false;
+            blizzard.intensity = 0;
+            blizzard.nextAt = 0;
+            blizzard.endsAt = 0;
+            blizzard.wasInStage3 = false;
+            if (scene && scene.fog) {
+                scene.fog.density = 0.0046;
+                scene.fog.color.copy(blizzard.clearBgColor);
+                scene.background.copy(blizzard.clearBgColor);
+            }
+            const vig = document.getElementById('blizzard-vignette');
+            const badge = document.getElementById('blizzard-badge');
+            if (vig) { vig.style.opacity = '0'; vig.classList.add('hidden'); }
+            if (badge) badge.classList.add('hidden');
+        }
+
+        function updateBlizzard(dt) {
+            const now = performance.now();
+            const inStage3 = gameState.started && !gameState.won && gameState.currentStage === 3;
+
+            if (net.mode !== 'guest') {
+                if (inStage3) {
+                    if (!blizzard.wasInStage3) {
+                        blizzard.wasInStage3 = true;
+                        blizzard.active = false;
+                        // 3단계 진입 후 10~15초 사이 랜덤 첫 폭설 예약
+                        blizzard.nextAt = now + (10000 + Math.random() * 5000);
+                    }
+                    if (!blizzard.active && now >= blizzard.nextAt) {
+                        blizzard.active = true;
+                        blizzard.endsAt = now + (6500 + Math.random() * 2000);
+                        playSound('blizzard');
+                    } else if (blizzard.active && now >= blizzard.endsAt) {
+                        blizzard.active = false;
+                        // 종료 후 10~15초 사이 랜덤 다음 폭설 예약
+                        blizzard.nextAt = now + (10000 + Math.random() * 5000);
+                    }
+                } else {
+                    blizzard.wasInStage3 = false;
+                    blizzard.active = false;
+                }
+            }
+
+            const targetIntensity = (gameState.started && !gameState.won && blizzard.active) ? 1.0 : 0.0;
+            const rampRate = targetIntensity > blizzard.intensity ? 0.85 : 0.65;
+            blizzard.intensity += (targetIntensity - blizzard.intensity) * Math.min(1, dt * rampRate);
+            if (blizzard.intensity < 0.005) blizzard.intensity = 0;
+
+            if (scene && scene.fog) {
+                const k = blizzard.intensity;
+                scene.fog.density = 0.0046 + k * 0.038;
+                blizzard.workColor.copy(blizzard.clearBgColor).lerp(blizzard.stormBgColor, k * 0.88);
+                scene.fog.color.copy(blizzard.workColor);
+                scene.background.copy(blizzard.workColor);
+            }
+
+            if (snowParticles && snowParticles.material) {
+                snowParticles.material.size = 0.32 + blizzard.intensity * 0.28;
+                snowParticles.material.opacity = 0.8 + blizzard.intensity * 0.2;
+            }
+
+            const vig = document.getElementById('blizzard-vignette');
+            if (vig) {
+                if (blizzard.intensity > 0.02) {
+                    vig.classList.remove('hidden');
+                    vig.style.opacity = String((blizzard.intensity * 0.88).toFixed(3));
+                } else {
+                    vig.style.opacity = '0';
+                    vig.classList.add('hidden');
+                }
+            }
+            const badge = document.getElementById('blizzard-badge');
+            if (badge) {
+                badge.classList.toggle('hidden', blizzard.intensity < 0.25 || !gameState.started || gameState.won);
             }
         }
 
@@ -3691,6 +4241,7 @@
             finale.pendingSummary = summary;
 
             // 인게임 HUD 숨기고 시네마틱 레터박스 오픈!
+            resetBlizzard();
             document.getElementById('hud-top').classList.add('hidden');
             document.getElementById('hud-bottom').classList.add('hidden');
             document.getElementById('altitude-rail').classList.add('hidden');
@@ -3791,7 +4342,7 @@
                 victoryFireworkTimer = 0;
                 const colors = [0xf4cf6b, 0xd94148, 0x4cc99b, 0x69c5eb];
                 spawnBurstParticles(
-                    new THREE.Vector3((Math.random() - 0.5) * 18, 65 + Math.random() * 8, (Math.random() - 0.5) * 18),
+                    new THREE.Vector3((Math.random() - 0.5) * 18, (TREE_TOP_Y + 3) + Math.random() * 8, (Math.random() - 0.5) * 18),
                     colors[Math.floor(Math.random() * colors.length)],
                     24, 12, 1.15
                 );
@@ -3799,6 +4350,15 @@
         }
 
         function showVictoryOverlay(summary) {
+            gameState.lastVictorySummary = summary;
+            leaderboardState.submittedForCurrentRun = false;
+            const teamInput = document.getElementById('input-team-name');
+            const submitBtn = document.getElementById('btn-submit-score');
+            const submitStatus = document.getElementById('score-submit-status');
+            if (teamInput) { teamInput.value = ''; teamInput.disabled = false; }
+            if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '등록'; }
+            if (submitStatus) { submitStatus.className = 'score-submit-status'; submitStatus.textContent = ''; }
+
             document.getElementById('victory-time').textContent = `${summary.mins}:${summary.secs}`;
             document.getElementById('victory-falls').textContent = `${summary.falls}회`;
             document.getElementById('victory-max-drop').textContent = `${summary.maxDrop.toFixed(1)}m`;
@@ -3934,14 +4494,24 @@
 
             if (snowParticles) {
                 const posArr = snowParticles.geometry.attributes.position.array;
-                for (let i = 1; i < posArr.length; i += 3) {
-                    posArr[i] -= dt * 3.0;
-                    if (posArr[i] < 0) posArr[i] = 112;
+                const fallSpd = 3.0 + blizzard.intensity * 10.5;
+                const windX = blizzard.intensity * 18.0;
+                const windZ = blizzard.intensity * 11.0;
+                for (let i = 0; i < posArr.length; i += 3) {
+                    posArr[i] += windX * dt;
+                    posArr[i + 1] -= fallSpd * dt;
+                    posArr[i + 2] += windZ * dt;
+                    if (posArr[i] > 48) posArr[i] = -48;
+                    if (posArr[i] < -48) posArr[i] = 48;
+                    if (posArr[i + 1] < 0) posArr[i + 1] = 112;
+                    if (posArr[i + 2] > 48) posArr[i + 2] = -48;
+                    if (posArr[i + 2] < -48) posArr[i + 2] = 48;
                 }
                 snowParticles.geometry.attributes.position.needsUpdate = true;
             }
 
             updateGameProgress();
+            updateBlizzard(dt);
             updateCamera(dt, elapsedSec, isBoosting);
             renderer.render(scene, camera);
         }
@@ -4296,7 +4866,8 @@
                 seatOwners: { ...gameState.seatOwners },
                 boosterHolder: gameState.boosterHolder,
                 boostActive: performance.now() < gameState.boostActiveUntil,
-                boostActor: gameState.boostActor
+                boostActor: gameState.boostActor,
+                blizzardActive: blizzard.active
             };
             Object.values(net.clients).forEach(c => { if (c.open) c.send(payload); });
         }
@@ -4310,6 +4881,7 @@
             netTarget.boosterHolder = data.boosterHolder || null;
             gameState.boosterHolder = netTarget.boosterHolder;
             gameState.boostActor = data.boostActor || null;
+            blizzard.active = !!data.blizzardActive;
             carRig.steerAngle = data.steerAngle || 0;
             carRig.visualPitch = data.visualPitch || 0;
             carRig.visualRoll = data.visualRoll || 0;
@@ -4444,6 +5016,7 @@
         function startGame(isGuestTriggered = false) {
             initAudio();
             resetFinaleCinematic();
+            resetBlizzard();
             setBgmTrack('stage1', false);
             if (!isGuestTriggered) {
                 gameState.hardcore = !!document.getElementById('opt-hardcore').checked;
@@ -4596,6 +5169,7 @@
                 gameState.started = false;
                 stopBgm(true);
                 resetFinaleCinematic();
+                resetBlizzard();
                 document.getElementById('victory-overlay').classList.add('hidden');
                 document.getElementById('hud-top').classList.add('hidden');
                 document.getElementById('hud-bottom').classList.add('hidden');
@@ -4603,10 +5177,21 @@
                 document.getElementById('turbo-vignette').classList.add('hidden');
                 document.getElementById('brake-vignette').classList.add('hidden');
                 document.getElementById('menu-overlay').classList.remove('hidden');
+                loadLeaderboard();
             };
             document.getElementById('btn-menu').addEventListener('click', openMenu);
             document.getElementById('btn-victory-menu').addEventListener('click', openMenu);
             document.getElementById('btn-play-again').addEventListener('click', () => startGame(false));
+
+            document.getElementById('btn-lb-refresh').addEventListener('click', () => loadLeaderboard());
+            document.getElementById('btn-lb-more').addEventListener('click', () => {
+                leaderboardState.expanded = !leaderboardState.expanded;
+                renderLeaderboard();
+            });
+            document.getElementById('btn-submit-score').addEventListener('click', () => submitVictoryScore());
+            document.getElementById('input-team-name').addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') { e.preventDefault(); submitVictoryScore(); }
+            });
 
             document.getElementById('btn-share-record').addEventListener('click', async () => {
                 if (gameState.lastVictoryText && await copyTextSafe(gameState.lastVictoryText)) {
@@ -4869,6 +5454,7 @@
                 initSceneAndPhysics();
                 animate();
                 checkInviteUrlParam();
+                loadLeaderboard();
             } catch (err) {
                 console.error('초기화 오류:', err);
                 showToast('초기화 중 오류가 발생했습니다. 새로고침해 주세요.', 'tone-danger');
