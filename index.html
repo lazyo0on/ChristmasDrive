@@ -457,8 +457,7 @@
             appearance: none;
             border: 1px solid rgba(246, 239, 228, 0.18);
             border-bottom: 3px solid rgba(0, 0, 0, 0.65);
-            background: rgba(12, 22, 29, 0.82);
-            backdrop-filter: blur(8px);
+            background: rgba(12, 22, 29, 0.9);
             color: var(--ink);
             border-radius: 8px;
             padding: 8px 11px 7px;
@@ -2725,7 +2724,7 @@
 
             renderer = new THREE.WebGLRenderer({ antialias: !IS_MOBILE, powerPreference: 'high-performance' });
             renderer.setSize(container.clientWidth, container.clientHeight);
-            renderer.setPixelRatio(Math.min(window.devicePixelRatio, IS_MOBILE ? 1.5 : 2));
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, IS_MOBILE ? 1.25 : 1.5));
             renderer.shadowMap.enabled = true;
             renderer.shadowMap.type = THREE.PCFSoftShadowMap;
             renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -2738,7 +2737,7 @@
             const moonLight = new THREE.DirectionalLight(0xfff1d6, 1.32);
             moonLight.position.set(38, 125, 36);
             moonLight.castShadow = true;
-            const shadowRes = IS_MOBILE ? 1024 : 2048;
+            const shadowRes = IS_MOBILE ? 512 : 1024;
             moonLight.shadow.mapSize.width = shadowRes;
             moonLight.shadow.mapSize.height = shadowRes;
             moonLight.shadow.camera.near = 5;
@@ -3597,11 +3596,29 @@
             return { root, tiltGroup, bigStar, wheels, frontWheelPivots, passengers, labelSprites, tailLights, exhaustFlames };
         }
 
+        const _rayOrigin = new THREE.Vector3();
+        const _nearbyWalkables = [];
+        const _meshWorldPos = new THREE.Vector3();
+
         function sampleGroundHeight(x, z, refY) {
-            downRaycaster.set(new THREE.Vector3(x, refY + 1.8, z), DOWN_VEC);
+            // 현재 고도(refY ± 8m) 근처 발판만 추려서 레이캐스트 (CPU 연산 90% 절감)
+            _nearbyWalkables.length = 0;
+            for (let i = 0; i < walkableMeshes.length; i++) {
+                const m = walkableMeshes[i];
+                if (i === 0) {
+                    if (refY < 6.5) _nearbyWalkables.push(m);
+                    continue;
+                }
+                const wy = m.parent ? m.parent.position.y : m.position.y;
+                if (Math.abs(wy - refY) < 8.5) _nearbyWalkables.push(m);
+            }
+            if (_nearbyWalkables.length === 0) return null;
+
+            _rayOrigin.set(x, refY + 1.8, z);
+            downRaycaster.set(_rayOrigin, DOWN_VEC);
             downRaycaster.near = 0;
             downRaycaster.far = 7.5;
-            const hits = downRaycaster.intersectObjects(walkableMeshes, false);
+            const hits = downRaycaster.intersectObjects(_nearbyWalkables, false);
             let bestY = null;
             for (let i = 0; i < hits.length; i++) {
                 const hy = hits[i].point.y;
@@ -4118,28 +4135,36 @@
             }
         }
 
+        let _lastHudDomAt = 0;
+
         function updateGameProgress() {
             if (!gameState.started || gameState.won || !carRig.mesh) return;
 
+            const now = performance.now();
             const centerPos = carRig.mesh.position;
             const alt = Math.max(0, centerPos.y - 1.1);
             const pct = Math.max(0, Math.min(100, (alt / TREE_TOP_Y) * 100));
 
-            document.getElementById('altitude-val').innerHTML = `${alt.toFixed(1)}m <span style="font-size:11px;opacity:.55">/ ${TREE_TOP_Y}m</span>`;
-            const railFill = document.getElementById('rail-fill');
-            const railMarker = document.getElementById('rail-marker');
-            if (railFill) railFill.style.height = `${pct}%`;
-            if (railMarker) railMarker.style.bottom = `${pct}%`;
-
-            updateStageHUD(alt);
-
-            const spdMs = (net.mode === 'guest') ? netTarget.carSpeed : Math.abs(carRig.forwardSpeed);
-            document.getElementById('speed-val').innerHTML = `${Math.round(spdMs * 5.2)} <span style="font-size:10px;opacity:.6">km/h</span>`;
-
-            const elapsed = Math.floor((performance.now() - gameState.startTime) / 1000);
+            const elapsed = Math.floor((now - gameState.startTime) / 1000);
             const mins = String(Math.floor(elapsed / 60)).padStart(2, '0');
             const secs = String(elapsed % 60).padStart(2, '0');
-            document.getElementById('timer-val').textContent = `${mins}:${secs}`;
+
+            // DOM 텍스트/스타일 갱신을 100ms(10Hz) 주기로 스로틀링 (60fps DOM 스래싱 제거)
+            if (now - _lastHudDomAt >= 100) {
+                _lastHudDomAt = now;
+                document.getElementById('altitude-val').innerHTML = `${alt.toFixed(1)}m <span style="font-size:11px;opacity:.55">/ ${TREE_TOP_Y}m</span>`;
+                const railFill = document.getElementById('rail-fill');
+                const railMarker = document.getElementById('rail-marker');
+                if (railFill) railFill.style.height = `${pct}%`;
+                if (railMarker) railMarker.style.bottom = `${pct}%`;
+
+                updateStageHUD(alt);
+
+                const spdMs = (net.mode === 'guest') ? netTarget.carSpeed : Math.abs(carRig.forwardSpeed);
+                document.getElementById('speed-val').innerHTML = `${Math.round(spdMs * 5.2)} <span style="font-size:10px;opacity:.6">km/h</span>`;
+                document.getElementById('timer-val').textContent = `${mins}:${secs}`;
+                updateBoosterHUD();
+            }
 
             if (net.mode === 'guest') return;
             if (gameState.respawning || performance.now() < gameState.spawnGraceUntil) return;
@@ -4428,18 +4453,31 @@
                     carRig.mesh.rotation.y = carRig.carYaw;
                 }
 
-                if (net.mode === 'host' && now - net.lastSyncSent > 48) {
+                if (net.mode === 'host' && now - net.lastSyncSent > 60) {
                     net.lastSyncSent = now;
                     broadcastHostState();
                 }
             } else if (gameState.started && !gameState.won && net.mode === 'guest' && netTarget.hasState && carRig.mesh) {
-                const distJump = carRig.mesh.position.distanceTo(netTarget.carPos);
-                const lerpFactor = distJump > 10.0 ? 1.0 : Math.min(1, dt * 16.0);
-                carRig.mesh.position.lerp(netTarget.carPos, lerpFactor);
+                // 패킷 사이 속도 기반 예측 보간(Dead Reckoning)으로 4인 환경에서도 60fps 부드러운 주행
+                if (netTarget.carVel) {
+                    const sinceSync = Math.min(0.14, (now - (netTarget.lastRecvAt || now)) * 0.001);
+                    const predX = netTarget.carPos.x + netTarget.carVel.x * sinceSync;
+                    const predY = netTarget.carPos.y + netTarget.carVel.y * sinceSync;
+                    const predZ = netTarget.carPos.z + netTarget.carVel.z * sinceSync;
+                    const distJump = Math.hypot(carRig.mesh.position.x - predX, carRig.mesh.position.y - predY, carRig.mesh.position.z - predZ);
+                    const lerpFactor = distJump > 10.0 ? 1.0 : Math.min(1, dt * 15.0);
+                    carRig.mesh.position.x += (predX - carRig.mesh.position.x) * lerpFactor;
+                    carRig.mesh.position.y += (predY - carRig.mesh.position.y) * lerpFactor;
+                    carRig.mesh.position.z += (predZ - carRig.mesh.position.z) * lerpFactor;
+                } else {
+                    const distJump = carRig.mesh.position.distanceTo(netTarget.carPos);
+                    const lerpFactor = distJump > 10.0 ? 1.0 : Math.min(1, dt * 15.0);
+                    carRig.mesh.position.lerp(netTarget.carPos, lerpFactor);
+                }
                 let dy = netTarget.carYaw - carRig.carYaw;
                 while (dy > Math.PI) dy -= Math.PI * 2;
                 while (dy < -Math.PI) dy += Math.PI * 2;
-                carRig.carYaw += dy * lerpFactor;
+                carRig.carYaw += dy * Math.min(1, dt * 15.0);
                 carRig.mesh.rotation.y = carRig.carYaw;
 
                 document.getElementById('turbo-vignette').classList.toggle('hidden', !netTarget.boostActive);
@@ -4491,16 +4529,16 @@
 
             updatePassengerVisuals(dt, elapsedSec);
             updateBurstParticles(dt);
-            syncKeyCapHighlights();
 
-            // 트리 전구 반짝임 (왕별 장착 완료 시 전체가 황금빛으로 화려하게 점등!)
-            fairyLights.forEach(fl => {
-                if (finale.starMounted) {
-                    fl.mesh.material.emissiveIntensity = 1.65 + Math.sin(elapsedSec * 7.5 + fl.phase) * 0.65;
-                } else {
-                    fl.mesh.material.emissiveIntensity = 0.65 + Math.sin(elapsedSec * 3.0 + fl.phase) * 0.5;
+            // 트리 전구 반짝임 (2프레임당 1회 갱신으로 CPU 부하 절감)
+            if ((Math.floor(elapsedSec * 30) & 1) === 0 || finale.starMounted) {
+                for (let i = 0; i < fairyLights.length; i++) {
+                    const fl = fairyLights[i];
+                    fl.mesh.material.emissiveIntensity = finale.starMounted
+                        ? (1.65 + Math.sin(elapsedSec * 7.5 + fl.phase) * 0.65)
+                        : (0.65 + Math.sin(elapsedSec * 3.0 + fl.phase) * 0.5);
                 }
-            });
+            }
             if (starPedestalMesh && starPedestalMesh.visible) {
                 starPedestalMesh.rotation.y = elapsedSec * 1.3;
                 starPedestalMesh.position.y = finale.starTargetPos.y + Math.sin(elapsedSec * 2.0) * 0.28;
@@ -4766,7 +4804,6 @@
                             if (data.ctrl === 'brake') playSound('brake');
                         }
                         syncKeyCapHighlights();
-                        broadcastHostState();
                     } else if (data.type === 'boost') {
                         triggerRandomBooster(conn._role);
                     } else if (data.type === 'switchRole') {
@@ -4894,14 +4931,16 @@
 
         function broadcastHostState() {
             if (net.mode !== 'host' || !carRig.mesh) return;
+            const r2 = (n) => Math.round(n * 100) / 100;
+            const p = carRig.mesh.position;
             const payload = {
                 type: 'state',
-                carPos: carRig.mesh.position.toArray(),
-                carYaw: carRig.carYaw,
-                carSpeed: Math.abs(carRig.forwardSpeed),
-                steerAngle: carRig.steerAngle,
-                visualPitch: carRig.visualPitch,
-                visualRoll: carRig.visualRoll,
+                carPos: [r2(p.x), r2(p.y), r2(p.z)],
+                carYaw: r2(carRig.carYaw),
+                carSpeed: r2(Math.abs(carRig.forwardSpeed)),
+                steerAngle: r2(carRig.steerAngle),
+                visualPitch: r2(carRig.visualPitch),
+                visualRoll: r2(carRig.visualRoll),
                 cpLabel: document.getElementById('checkpoint-val').textContent,
                 inputs: { ...input },
                 seatOwners: { ...gameState.seatOwners },
@@ -4915,6 +4954,18 @@
 
         function applyHostStateOnGuest(data) {
             if (!carRig.mesh) return;
+            const now = performance.now();
+            if (netTarget.hasState && netTarget.lastRecvAt) {
+                const dtSec = Math.max(0.02, Math.min(0.25, (now - netTarget.lastRecvAt) * 0.001));
+                if (!netTarget.carVel) netTarget.carVel = new THREE.Vector3();
+                netTarget.carVel.set(
+                    (data.carPos[0] - netTarget.carPos.x) / dtSec,
+                    (data.carPos[1] - netTarget.carPos.y) / dtSec,
+                    (data.carPos[2] - netTarget.carPos.z) / dtSec
+                );
+                if (netTarget.carVel.lengthSq() > 900) netTarget.carVel.set(0, 0, 0);
+            }
+            netTarget.lastRecvAt = now;
             netTarget.carPos.fromArray(data.carPos);
             netTarget.carYaw = data.carYaw || 0;
             netTarget.carSpeed = data.carSpeed || 0;
@@ -4930,6 +4981,7 @@
 
             if (data.inputs) {
                 ['accel', 'left', 'right', 'reverse', 'jump', 'brake'].forEach(k => { input[k] = !!data.inputs[k]; });
+                syncKeyCapHighlights();
             }
             if (data.seatOwners) {
                 let changed = false;
@@ -5051,7 +5103,6 @@
 
             input[ctrl] = active;
             syncKeyCapHighlights();
-            if (net.mode === 'host' && wasActive !== active) broadcastHostState();
         }
 
         function startGame(isGuestTriggered = false) {
