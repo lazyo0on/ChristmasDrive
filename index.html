@@ -490,6 +490,56 @@
         .key-cap.active .kc-bind {
             color: #12171c;
         }
+        .key-cap.is-mine {
+            background: rgba(18, 35, 46, 0.96);
+            border-color: rgba(231, 190, 98, 0.55);
+            box-shadow: 0 0 0 1px rgba(231, 190, 98, 0.32), 0 6px 16px rgba(0, 0, 0, 0.4);
+        }
+        .key-cap.is-mine .kc-owner {
+            color: var(--gold);
+        }
+        .key-cap.is-shared {
+            background: rgba(14, 30, 38, 0.92);
+            border-color: rgba(105, 197, 235, 0.45);
+            border-style: dashed;
+        }
+        .key-cap.is-shared .kc-owner {
+            color: var(--ice);
+        }
+        .key-cap.is-locked {
+            opacity: 0.42;
+            filter: saturate(0.5);
+            cursor: not-allowed;
+        }
+        .key-cap.is-locked.active {
+            opacity: 0.95;
+            filter: none;
+        }
+        .stage-row {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            flex-wrap: wrap;
+            margin-top: 2px;
+        }
+        .stage-row .stage-pill {
+            margin-top: 0;
+        }
+        .role-pill-mobile {
+            display: none;
+            font-size: 10.5px;
+            font-weight: 800;
+            padding: 2px 7px;
+            border-left: 2px solid var(--gold);
+            background: rgba(9, 19, 25, 0.72);
+            color: var(--gold);
+            white-space: nowrap;
+        }
+        @media (max-width: 768px) {
+            .role-pill-mobile.show-mobile {
+                display: inline-block;
+            }
+        }
         .key-cap.dir-accel   { border-top: 2px solid #e85d68; min-width: 72px; }
         .key-cap.dir-left    { border-top: 2px solid #4cc99b; }
         .key-cap.dir-right   { border-top: 2px solid #69c5eb; }
@@ -1046,7 +1096,10 @@
             <div class="tel-item">
                 <span class="tel-label">ALTITUDE</span>
                 <span id="altitude-val" class="tel-value gold font-num">0.0m <span style="font-size:11px;opacity:.55">/ 92m</span></span>
-                <span id="stage-badge" class="stage-pill">1단계</span>
+                <div class="stage-row">
+                    <span id="stage-badge" class="stage-pill">1단계</span>
+                    <span id="mobile-role-badge" class="role-pill-mobile">로컬 4인</span>
+                </div>
             </div>
             <div class="tel-item">
                 <span class="tel-label">SPEED</span>
@@ -1269,6 +1322,9 @@
                     <div id="lobby-host-controls" class="hidden">
                         <button id="btn-start-online" type="button" class="btn-primary gold">4인 탑승 출발!</button>
                     </div>
+                    <div id="lobby-guest-rejoin" class="hidden" style="margin-bottom:8px;">
+                        <button id="btn-rejoin-online" type="button" class="btn-primary gold">진행 중인 게임으로 복귀!</button>
+                    </div>
                     <div id="lobby-guest-msg" class="hidden">
                         방장(P1)이 출발을 누르기를 기다리고 있습니다… (빈 슬롯 터치로 좌석 이동)
                     </div>
@@ -1449,8 +1505,18 @@
         }
         resetRunStats();
 
+        const CTRL_KEYS = ['accel', 'left', 'right', 'reverse', 'jump', 'brake'];
         const input = { accel: false, left: false, right: false, reverse: false, jump: false, brake: false };
+        const localInput = { accel: false, left: false, right: false, reverse: false, jump: false, brake: false };
+        const remoteInput = { accel: false, left: false, right: false, reverse: false, jump: false, brake: false };
+        const roleInputs = {
+            P1: { accel: false, left: false, right: false, reverse: false, jump: false, brake: false },
+            P2: { accel: false, left: false, right: false, reverse: false, jump: false, brake: false },
+            P3: { accel: false, left: false, right: false, reverse: false, jump: false, brake: false },
+            P4: { accel: false, left: false, right: false, reverse: false, jump: false, brake: false }
+        };
         let lastJumpTime = 0;
+        let lastLockedHintAt = 0;
 
         const net = {
             mode: 'local',
@@ -1460,17 +1526,73 @@
             peer: null,
             hostConn: null,
             clients: {},
+            pendingConns: new Set(),
+            occupied: { P1: true, P2: false, P3: false, P4: false },
+            hostReady: false,
+            hostGameRunning: false,
+            guestConnected: false,
+            guestStaleWarned: false,
+            connecting: false,
+            connectTimer: null,
+            helloTimer: null,
+            heartbeatTimer: null,
+            lastHostPongAt: 0,
+            reconnectTimer: null,
+            reconnectAttempts: 0,
             lastSyncSent: 0
         };
 
         const netTarget = {
             hasState: false,
             carPos: new THREE.Vector3(),
+            carVel: new THREE.Vector3(),
             carYaw: 0,
             carSpeed: 0,
+            steerAngle: 0,
+            visualPitch: 0,
+            visualRoll: 0,
+            worldTime: 0,
+            hasWorldTime: false,
             boostActive: false,
-            boosterHolder: null
+            boosterHolder: null,
+            lastRecvAt: 0,
+            lastCpLabel: ''
         };
+
+        // 60fps 핫루프 DOM 조회 제거용 캐시 & 변경 감지 상태
+        const hudEls = {};
+        const hudFlags = { turbo: false, brake: false, tilt: false };
+        const _trailPosTmp = new THREE.Vector3();
+
+        function initHudDomCache() {
+            hudEls.turboVignette = document.getElementById('turbo-vignette');
+            hudEls.turboBadge = document.getElementById('turbo-badge');
+            hudEls.tiltBadge = document.getElementById('tilt-badge');
+            hudEls.brakeVignette = document.getElementById('brake-vignette');
+            hudEls.brakeBadge = document.getElementById('brake-badge');
+            hudEls.checkpointVal = document.getElementById('checkpoint-val');
+            hudEls.throttleBar = document.getElementById('throttle-bar');
+        }
+
+        function setHudOverlayFlags(isBoosting, isBraking, showTilt) {
+            const nextBoost = !!isBoosting;
+            const nextBrake = !!isBraking;
+            const nextTilt = !!showTilt;
+            if (hudFlags.turbo !== nextBoost) {
+                hudFlags.turbo = nextBoost;
+                if (hudEls.turboVignette) hudEls.turboVignette.classList.toggle('hidden', !nextBoost);
+                if (hudEls.turboBadge) hudEls.turboBadge.classList.toggle('hidden', !nextBoost);
+            }
+            if (hudFlags.brake !== nextBrake) {
+                hudFlags.brake = nextBrake;
+                if (hudEls.brakeVignette) hudEls.brakeVignette.classList.toggle('hidden', !nextBrake);
+                if (hudEls.brakeBadge) hudEls.brakeBadge.classList.toggle('hidden', !nextBrake);
+            }
+            if (hudFlags.tilt !== nextTilt) {
+                hudFlags.tilt = nextTilt;
+                if (hudEls.tiltBadge) hudEls.tiltBadge.classList.toggle('hidden', !nextTilt);
+            }
+        }
 
         const camCtrl = {
             yaw: 0,
@@ -1518,7 +1640,9 @@
             tailLights: [],
             exhaustFlames: [],
             pos: new THREE.Vector3(19.5, 2, 0),
+            velX: 0,
             velY: 0,
+            velZ: 0,
             forwardSpeed: 0,
             knockbackX: 0,
             knockbackZ: 0,
@@ -2080,30 +2204,96 @@
             return null;
         }
 
+        function isDirectRoleOwner(roleId, ctrl) {
+            if (!roleId || !ROLE_META[roleId]) return false;
+            if (ctrl === 'jump') return gameState.seatOwners.left === roleId || gameState.seatOwners.right === roleId;
+            if (ctrl === 'brake') return gameState.seatOwners.reverse === roleId;
+            return gameState.seatOwners[ctrl] === roleId;
+        }
+
+        function getControlOwnerLabel(ctrl) {
+            if (ctrl === 'jump') {
+                const l = ROLE_META[gameState.seatOwners.left];
+                const r = ROLE_META[gameState.seatOwners.right];
+                return (l && r) ? `${l.name}·${r.name}` : 'P2·P3';
+            }
+            const seat = (ctrl === 'brake') ? 'reverse' : ctrl;
+            const meta = ROLE_META[gameState.seatOwners[seat]];
+            return meta ? meta.name : seat;
+        }
+
         function syncRoleAssignmentUI() {
+            const isOnline = net.mode !== 'local';
             ['accel', 'left', 'right', 'reverse'].forEach(seat => {
                 const owner = gameState.seatOwners[seat];
                 const meta = ROLE_META[owner];
                 const el = document.getElementById(`key-${seat}-owner`);
-                if (el && meta) el.textContent = meta.name;
+                if (el && meta) {
+                    if (isOnline && net.myRole === owner) el.textContent = `★ 내 조작 (${meta.tag})`;
+                    else if (isOnline && !isRoleOnlineOccupied(owner)) el.textContent = `공용 (${meta.tag} 빈자리)`;
+                    else el.textContent = meta.name;
+                }
             });
 
-            const leftM = ROLE_META[gameState.seatOwners.left];
-            const rightM = ROLE_META[gameState.seatOwners.right];
-            const revM = ROLE_META[gameState.seatOwners.reverse];
-            if (leftM && rightM) document.getElementById('key-jump-owner').textContent = `${leftM.tag}·${rightM.tag}`;
-            if (revM) document.getElementById('key-brake-owner').textContent = revM.name;
+            const leftOwner = gameState.seatOwners.left;
+            const rightOwner = gameState.seatOwners.right;
+            const revOwner = gameState.seatOwners.reverse;
+            const leftM = ROLE_META[leftOwner];
+            const rightM = ROLE_META[rightOwner];
+            const revM = ROLE_META[revOwner];
+
+            const jumpOwnerEl = document.getElementById('key-jump-owner');
+            if (jumpOwnerEl && leftM && rightM) {
+                if (isOnline && (net.myRole === leftOwner || net.myRole === rightOwner)) {
+                    jumpOwnerEl.textContent = `★ 내 점프 (${leftM.tag}·${rightM.tag})`;
+                } else if (isOnline && !isRoleOnlineOccupied(leftOwner) && !isRoleOnlineOccupied(rightOwner)) {
+                    jumpOwnerEl.textContent = '공용 (빈자리)';
+                } else {
+                    jumpOwnerEl.textContent = `${leftM.tag}·${rightM.tag}`;
+                }
+            }
+            const brakeOwnerEl = document.getElementById('key-brake-owner');
+            if (brakeOwnerEl && revM) {
+                if (isOnline && net.myRole === revOwner) brakeOwnerEl.textContent = `★ 내 조작 (${revM.tag})`;
+                else if (isOnline && !isRoleOnlineOccupied(revOwner)) brakeOwnerEl.textContent = `공용 (${revM.tag} 빈자리)`;
+                else brakeOwnerEl.textContent = revM.name;
+            }
+
+            // 버튼별 내 조작 / 공용(빈자리) / 타인 담당 시각 상태 동기화
+            CTRL_KEYS.forEach(ctrl => {
+                const btn = document.getElementById(`key-${ctrl}`);
+                if (!btn) return;
+                if (!isOnline) {
+                    btn.classList.remove('is-mine', 'is-shared', 'is-locked');
+                    return;
+                }
+                const directMine = isDirectRoleOwner(net.myRole, ctrl);
+                const allowed = canLocalUserControl(ctrl);
+                btn.classList.toggle('is-mine', directMine);
+                btn.classList.toggle('is-shared', !directMine && allowed);
+                btn.classList.toggle('is-locked', !allowed);
+            });
 
             const myRoleEl = document.getElementById('my-role-val');
+            const mobileRoleEl = document.getElementById('mobile-role-badge');
             const brakeHint = document.getElementById('key-brake-hint');
             if (net.mode === 'local') {
                 if (myRoleEl) myRoleEl.textContent = '로컬 4인';
+                if (mobileRoleEl) {
+                    mobileRoleEl.textContent = '로컬 4인';
+                    mobileRoleEl.classList.remove('show-mobile');
+                }
                 if (brakeHint) brakeHint.textContent = 'SHIFT';
             } else {
                 const mySeat = getSeatForRole(net.myRole);
                 const myMeta = ROLE_META[net.myRole];
                 if (myRoleEl && myMeta && mySeat) {
                     myRoleEl.textContent = `${myMeta.name} (${SEAT_META[mySeat].label})`;
+                }
+                if (mobileRoleEl && myMeta && mySeat) {
+                    mobileRoleEl.textContent = `${myMeta.name} · ${SEAT_META[mySeat].short}`;
+                    mobileRoleEl.style.borderLeftColor = myMeta.color;
+                    mobileRoleEl.classList.add('show-mobile');
                 }
                 if (brakeHint) brakeHint.textContent = (mySeat === 'reverse') ? 'SHIFT/SPACE' : 'SHIFT';
             }
@@ -2543,25 +2733,50 @@
         }
 
         // =========================================================================
-        // 4. 모바일 최적화 파티클 시스템 (공유 Geometry)
+        // 4. 모바일 최적화 파티클 시스템 (공유 Geometry + 제로-GC 오브젝트 풀)
         // =========================================================================
+        const burstParticlePool = [];
+        const MAX_BURST_PARTICLES = IS_MOBILE ? 64 : 110;
+
+        function acquireBurstParticle(colorHex) {
+            if (burstParticlePool.length > 0) {
+                const p = burstParticlePool.pop();
+                p.mesh.material.color.setHex(colorHex);
+                p.mesh.material.opacity = 1;
+                p.mesh.visible = true;
+                return p;
+            }
+            const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 1 });
+            const mesh = new THREE.Mesh(sharedBurstGeo, mat);
+            scene.add(mesh);
+            return { mesh, vel: new THREE.Vector3(), life: 0, maxLife: 1.0, baseScale: 1.0 };
+        }
+
         function spawnBurstParticles(origin, colorHex, count = 18, speed = 8.0, sizeScale = 1.0) {
             if (!scene || !origin) return;
             const n = IS_MOBILE ? Math.max(4, Math.round(count * 0.65)) : count;
             for (let i = 0; i < n; i++) {
-                const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 1 });
-                const mesh = new THREE.Mesh(sharedBurstGeo, mat);
-                mesh.position.copy(origin);
+                if (burstParticles.length >= MAX_BURST_PARTICLES) {
+                    const oldest = burstParticles.shift();
+                    if (oldest) {
+                        oldest.mesh.visible = false;
+                        burstParticlePool.push(oldest);
+                    }
+                }
+                const p = acquireBurstParticle(colorHex);
+                p.mesh.position.copy(origin);
                 const theta = Math.random() * Math.PI * 2;
                 const phi = Math.random() * Math.PI * 0.72;
                 const spd = speed * (0.45 + Math.random() * 0.75);
-                const vel = new THREE.Vector3(
+                p.vel.set(
                     Math.sin(phi) * Math.cos(theta) * spd,
                     Math.cos(phi) * spd + 2.0,
                     Math.sin(phi) * Math.sin(theta) * spd
                 );
-                scene.add(mesh);
-                burstParticles.push({ mesh, vel, life: 0.55 + Math.random() * 0.45, maxLife: 1.0, baseScale: sizeScale });
+                p.life = 0.55 + Math.random() * 0.45;
+                p.maxLife = 1.0;
+                p.baseScale = sizeScale;
+                burstParticles.push(p);
             }
         }
 
@@ -2570,8 +2785,8 @@
                 const p = burstParticles[i];
                 p.life -= dt;
                 if (p.life <= 0) {
-                    scene.remove(p.mesh);
-                    p.mesh.material.dispose();
+                    p.mesh.visible = false;
+                    burstParticlePool.push(p);
                     burstParticles.splice(i, 1);
                     continue;
                 }
@@ -3652,7 +3867,9 @@
             carRig.tailLights = built.tailLights;
             carRig.exhaustFlames = built.exhaustFlames;
             carRig.pos.copy(basePos);
+            carRig.velX = 0;
             carRig.velY = 0;
+            carRig.velZ = 0;
             carRig.forwardSpeed = 0;
             carRig.knockbackX = 0;
             carRig.knockbackZ = 0;
@@ -3726,12 +3943,16 @@
                 o.mesh.rotation.y = elapsedSec * 1.4 + o.phase;
             }
 
-            // 2) 3단계+ 좌우로 기우는 발판
+            // 2) 3단계+ 좌우로 기우는 발판 (차량 근처 구간만 강제 행렬 갱신해 CPU 부하 절감)
+            const carYRef = carRig.mesh ? carRig.mesh.position.y : 0;
+            const needExactMatrices = (net.mode !== 'guest' && gameState.started);
             for (let i = 0; i < tiltingPlatforms.length; i++) {
                 const tp = tiltingPlatforms[i];
                 tp.currentRoll = Math.sin(elapsedSec * tp.speed + tp.phase) * tp.maxRoll;
                 tp.group.rotation.z = tp.currentRoll;
-                tp.group.updateMatrixWorld(true);
+                if (needExactMatrices && Math.abs(tp.center.y - carYRef) < 16.0) {
+                    tp.group.updateMatrixWorld(true);
+                }
             }
 
             // 3) 3단계+ 종/횡 비행체 장애물
@@ -3812,7 +4033,11 @@
             }
 
             if (!gameState.boosterHolder && now >= gameState.nextBoosterAt) {
-                const pick = ROLE_IDS[Math.floor(Math.random() * ROLE_IDS.length)];
+                const eligibleRoles = (net.mode === 'local')
+                    ? ROLE_IDS
+                    : ROLE_IDS.filter(r => isRoleOnlineOccupied(r));
+                const pool = eligibleRoles.length > 0 ? eligibleRoles : ['P1'];
+                const pick = pool[Math.floor(Math.random() * pool.length)];
                 gameState.boosterHolder = pick;
                 gameState.boosterExpiresAt = now + 14000;
                 playSound('boostReady');
@@ -3826,19 +4051,32 @@
         function triggerRandomBooster(actorRole = null) {
             if (!gameState.started || gameState.won) return;
             if (net.mode === 'guest') {
-                if (net.hostConn && net.hostConn.open) net.hostConn.send({ type: 'boost' });
+                if (netTarget.boostActive) return;
+                if (!netTarget.boosterHolder) {
+                    showToast('부스터가 아직 충전되지 않았습니다', 'tone-ice');
+                    return;
+                }
+                if (netTarget.boosterHolder !== net.myRole) {
+                    const holderMeta = ROLE_META[netTarget.boosterHolder];
+                    showToast(`현재 부스터는 ${holderMeta ? holderMeta.name : netTarget.boosterHolder} 보유 중!`);
+                    return;
+                }
+                if (net.hostConn && net.hostConn.open) {
+                    try { net.hostConn.send({ type: 'boost' }); } catch (e) {}
+                }
                 return;
             }
+            const isLocalTrigger = !actorRole || actorRole === net.myRole;
             const now = performance.now();
             if (now < gameState.boostActiveUntil) return;
             if (!gameState.boosterHolder) {
-                showToast('부스터가 아직 충전되지 않았습니다', 'tone-ice');
+                if (isLocalTrigger) showToast('부스터가 아직 충전되지 않았습니다', 'tone-ice');
                 return;
             }
             if (net.mode !== 'local') {
                 const caller = actorRole || net.myRole;
                 if (caller !== gameState.boosterHolder) {
-                    showToast(`현재 부스터는 ${ROLE_META[gameState.boosterHolder].name} 보유 중!`);
+                    if (isLocalTrigger) showToast(`현재 부스터는 ${ROLE_META[gameState.boosterHolder].name} 보유 중!`);
                     return;
                 }
             }
@@ -3875,7 +4113,7 @@
             }
             seats.forEach((s, i) => { gameState.seatOwners[s] = shuffled[i]; });
 
-            ['accel', 'left', 'right', 'reverse', 'jump', 'brake'].forEach(k => { input[k] = false; });
+            resetAllInputs();
             syncRoleAssignmentUI();
             syncKeyCapHighlights();
             playSound('shuffle');
@@ -3935,10 +4173,9 @@
             }
             carRig.forwardSpeed = Math.max(maxRevSpeed, Math.min(maxFwdSpeed, carRig.forwardSpeed));
 
-            const throttleBar = document.getElementById('throttle-bar');
-            if (throttleBar) {
+            if (hudEls.throttleBar) {
                 const barPct = isBoosting ? 100 : Math.round(Math.max(carRig.throttleCharge, carRig.reverseCharge) * 100);
-                throttleBar.style.width = `${barPct}%`;
+                hudEls.throttleBar.style.width = `${barPct}%`;
             }
 
             // 3) 점프 (바닥/데크/경사로 100% 작동 + 140ms 코요테 타임)
@@ -3990,8 +4227,10 @@
 
             // 5) 수평 이동 (전진 + 넉백 + 기우는 발판 슬라이드)
             const prevY = carRig.pos.y;
-            carRig.pos.x += (fwdX * carRig.forwardSpeed + carRig.knockbackX + tiltSlideX) * dt;
-            carRig.pos.z += (fwdZ * carRig.forwardSpeed + carRig.knockbackZ + tiltSlideZ) * dt;
+            carRig.velX = fwdX * carRig.forwardSpeed + carRig.knockbackX + tiltSlideX;
+            carRig.velZ = fwdZ * carRig.forwardSpeed + carRig.knockbackZ + tiltSlideZ;
+            carRig.pos.x += carRig.velX * dt;
+            carRig.pos.z += carRig.velZ * dt;
 
             // 넉백 감쇠
             const kbDecay = carRig.grounded ? Math.pow(0.06, dt) : Math.pow(0.45, dt);
@@ -4097,11 +4336,7 @@
             carRig.visualPitch += (targetPitch - carRig.visualPitch) * Math.min(1, dt * 10);
             carRig.visualRoll += (targetRoll - carRig.visualRoll) * Math.min(1, dt * 10);
 
-            document.getElementById('turbo-vignette').classList.toggle('hidden', !isBoosting);
-            document.getElementById('turbo-badge').classList.toggle('hidden', !isBoosting);
-            document.getElementById('tilt-badge').classList.toggle('hidden', !carRig.onTiltingPlatform || isBoosting);
-            document.getElementById('brake-vignette').classList.toggle('hidden', !isBraking);
-            document.getElementById('brake-badge').classList.toggle('hidden', !isBraking);
+            setHudOverlayFlags(isBoosting, isBraking, carRig.onTiltingPlatform && !isBoosting);
         }
 
         // =========================================================================
@@ -4442,7 +4677,13 @@
             const elapsedSec = clock.elapsedTime;
             const now = performance.now();
 
-            updateWorldObstacles(dt, elapsedSec);
+            // 게스트는 호스트와 동기화된 월드 시간으로 장애물(발판/선물/비행체/고드름) 위상 일치!
+            if (net.mode === 'guest' && netTarget.hasWorldTime) {
+                netTarget.worldTime += dt;
+            }
+            const worldSec = (net.mode === 'guest' && netTarget.hasWorldTime) ? netTarget.worldTime : elapsedSec;
+
+            updateWorldObstacles(dt, worldSec);
 
             if (gameState.started && !gameState.won && net.mode !== 'guest') {
                 updateRandomBoosterSpawner();
@@ -4453,37 +4694,38 @@
                     carRig.mesh.rotation.y = carRig.carYaw;
                 }
 
-                if (net.mode === 'host' && now - net.lastSyncSent > 60) {
-                    net.lastSyncSent = now;
-                    broadcastHostState();
+                if (net.mode === 'host' && now - net.lastSyncSent >= 40) {
+                    broadcastHostState(false);
                 }
             } else if (gameState.started && !gameState.won && net.mode === 'guest' && netTarget.hasState && carRig.mesh) {
-                // 패킷 사이 속도 기반 예측 보간(Dead Reckoning)으로 4인 환경에서도 60fps 부드러운 주행
-                if (netTarget.carVel) {
-                    const sinceSync = Math.min(0.14, (now - (netTarget.lastRecvAt || now)) * 0.001);
-                    const predX = netTarget.carPos.x + netTarget.carVel.x * sinceSync;
-                    const predY = netTarget.carPos.y + netTarget.carVel.y * sinceSync;
-                    const predZ = netTarget.carPos.z + netTarget.carVel.z * sinceSync;
-                    const distJump = Math.hypot(carRig.mesh.position.x - predX, carRig.mesh.position.y - predY, carRig.mesh.position.z - predZ);
-                    const lerpFactor = distJump > 10.0 ? 1.0 : Math.min(1, dt * 15.0);
-                    carRig.mesh.position.x += (predX - carRig.mesh.position.x) * lerpFactor;
-                    carRig.mesh.position.y += (predY - carRig.mesh.position.y) * lerpFactor;
-                    carRig.mesh.position.z += (predZ - carRig.mesh.position.z) * lerpFactor;
-                } else {
-                    const distJump = carRig.mesh.position.distanceTo(netTarget.carPos);
-                    const lerpFactor = distJump > 10.0 ? 1.0 : Math.min(1, dt * 15.0);
-                    carRig.mesh.position.lerp(netTarget.carPos, lerpFactor);
-                }
+                // 호스트 실제 물리 속도 기반 단기 외삽 + 프레임 독립 지수 감쇠 보간 (지터 떨림 제거)
+                const sinceSync = Math.min(0.10, Math.max(0, (now - (netTarget.lastRecvAt || now)) * 0.001));
+                const predX = netTarget.carPos.x + netTarget.carVel.x * sinceSync;
+                const predY = netTarget.carPos.y + netTarget.carVel.y * sinceSync;
+                const predZ = netTarget.carPos.z + netTarget.carVel.z * sinceSync;
+                const distJump = Math.hypot(carRig.mesh.position.x - predX, carRig.mesh.position.y - predY, carRig.mesh.position.z - predZ);
+                const posAlpha = distJump > 10.0 ? 1.0 : (1 - Math.exp(-18.0 * dt));
+                carRig.mesh.position.x += (predX - carRig.mesh.position.x) * posAlpha;
+                carRig.mesh.position.y += (predY - carRig.mesh.position.y) * posAlpha;
+                carRig.mesh.position.z += (predZ - carRig.mesh.position.z) * posAlpha;
+
+                const rotAlpha = 1 - Math.exp(-16.0 * dt);
                 let dy = netTarget.carYaw - carRig.carYaw;
                 while (dy > Math.PI) dy -= Math.PI * 2;
                 while (dy < -Math.PI) dy += Math.PI * 2;
-                carRig.carYaw += dy * Math.min(1, dt * 15.0);
+                carRig.carYaw += dy * rotAlpha;
                 carRig.mesh.rotation.y = carRig.carYaw;
 
-                document.getElementById('turbo-vignette').classList.toggle('hidden', !netTarget.boostActive);
-                document.getElementById('turbo-badge').classList.toggle('hidden', !netTarget.boostActive);
-                document.getElementById('brake-vignette').classList.toggle('hidden', !input.brake);
-                document.getElementById('brake-badge').classList.toggle('hidden', !input.brake);
+                carRig.steerAngle += (netTarget.steerAngle - carRig.steerAngle) * rotAlpha;
+                carRig.visualPitch += (netTarget.visualPitch - carRig.visualPitch) * rotAlpha;
+                carRig.visualRoll += (netTarget.visualRoll - carRig.visualRoll) * rotAlpha;
+
+                setHudOverlayFlags(netTarget.boostActive, input.brake, false);
+
+                if (netTarget.lastRecvAt && now - netTarget.lastRecvAt > 6000 && !net.guestStaleWarned) {
+                    net.guestStaleWarned = true;
+                    showToast('⚠️ 방장과의 연결이 불안정합니다…', 'tone-danger');
+                }
             }
 
             if (finale.active) updateSummitFinale(dt, elapsedSec);
@@ -4517,8 +4759,12 @@
                 boostTrailTimer += dt;
                 if (boostTrailTimer > 0.065) {
                     boostTrailTimer = 0;
-                    const backOff = new THREE.Vector3(Math.sin(carRig.carYaw) * 1.9, -0.1, Math.cos(carRig.carYaw) * 1.9);
-                    spawnBurstParticles(carRig.mesh.position.clone().add(backOff), 0xffa63d, 3, 3.5, 0.72);
+                    _trailPosTmp.set(
+                        carRig.mesh.position.x + Math.sin(carRig.carYaw) * 1.9,
+                        carRig.mesh.position.y - 0.1,
+                        carRig.mesh.position.z + Math.cos(carRig.carYaw) * 1.9
+                    );
+                    spawnBurstParticles(_trailPosTmp, 0xffa63d, 3, 3.5, 0.72);
                 }
             }
 
@@ -4642,14 +4888,89 @@
         // 10. PeerJS P2P 멀티플레이 & GitHub Pages 웹 초대 링크
         // =========================================================================
         const PEER_CONFIG = {
+            pingInterval: 5000,
             config: {
                 iceServers: [
                     { urls: 'stun:stun.l.google.com:19302' },
                     { urls: 'stun:stun1.l.google.com:19302' },
-                    { urls: 'stun:stun2.l.google.com:19302' }
-                ]
+                    { urls: 'stun:stun2.l.google.com:19302' },
+                    { urls: 'stun:stun3.l.google.com:19302' },
+                    { urls: 'stun:stun4.l.google.com:19302' },
+                    { urls: 'stun:stun.cloudflare.com:3478' }
+                ],
+                iceCandidatePoolSize: 6
             }
         };
+
+        function resetAllInputs() {
+            CTRL_KEYS.forEach(k => {
+                input[k] = false;
+                localInput[k] = false;
+                remoteInput[k] = false;
+                ROLE_IDS.forEach(r => { roleInputs[r][k] = false; });
+            });
+        }
+
+        function recomputeHostInput() {
+            CTRL_KEYS.forEach(k => {
+                let any = false;
+                for (let i = 0; i < ROLE_IDS.length; i++) {
+                    const r = ROLE_IDS[i];
+                    if (roleInputs[r] && roleInputs[r][k] && canRoleControl(r, k)) {
+                        any = true;
+                        break;
+                    }
+                }
+                input[k] = any;
+            });
+        }
+
+        function syncGuestCombinedInput() {
+            CTRL_KEYS.forEach(k => {
+                input[k] = !!(localInput[k] || remoteInput[k]);
+            });
+        }
+
+        function isRoleOnlineOccupied(roleId) {
+            if (net.mode === 'local') return true;
+            if (roleId === 'P1') return true;
+            if (net.mode === 'host') {
+                return !!(net.clients[roleId] && net.clients[roleId].open);
+            }
+            return !!net.occupied[roleId];
+        }
+
+        function getOccupiedMap() {
+            if (net.mode === 'host') {
+                return {
+                    P1: true,
+                    P2: !!(net.clients.P2 && net.clients.P2.open),
+                    P3: !!(net.clients.P3 && net.clients.P3.open),
+                    P4: !!(net.clients.P4 && net.clients.P4.open)
+                };
+            }
+            return { ...net.occupied };
+        }
+
+        function setOnlineButtonsBusy(busy, label = '') {
+            const createBtn = document.getElementById('btn-create-room');
+            const joinBtn = document.getElementById('btn-join-room');
+            if (createBtn) {
+                createBtn.disabled = busy;
+                createBtn.textContent = (busy && label === 'create') ? '방 생성 중…' : '새 팀 방 만들기 (방장 P1)';
+            }
+            if (joinBtn) {
+                joinBtn.disabled = busy;
+                joinBtn.textContent = (busy && label === 'join') ? '연결 중…' : '입장';
+            }
+        }
+
+        function clearNetTimers() {
+            if (net.connectTimer) { clearTimeout(net.connectTimer); net.connectTimer = null; }
+            if (net.helloTimer) { clearInterval(net.helloTimer); net.helloTimer = null; }
+            if (net.heartbeatTimer) { clearInterval(net.heartbeatTimer); net.heartbeatTimer = null; }
+            if (net.reconnectTimer) { clearTimeout(net.reconnectTimer); net.reconnectTimer = null; }
+        }
 
         function generateRoomCode() {
             const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -4685,11 +5006,18 @@
         }
 
         function updateLobbySlotsUI(occupiedMap) {
+            if (!occupiedMap) return;
+            net.occupied = {
+                P1: true,
+                P2: !!occupiedMap.P2,
+                P3: !!occupiedMap.P3,
+                P4: !!occupiedMap.P4
+            };
             ROLE_IDS.forEach(role => {
                 const slot = document.getElementById(`slot-${role}`);
                 if (!slot) return;
                 const statusEl = slot.querySelector('.slot-status');
-                const isOccupied = !!occupiedMap[role];
+                const isOccupied = !!net.occupied[role];
                 const isMe = net.myRole === role;
 
                 slot.classList.toggle('is-me', isMe);
@@ -4704,14 +5032,17 @@
                     statusEl.className = 'slot-status';
                 }
             });
+            if (gameState.started) syncRoleAssignmentUI();
         }
 
         function broadcastLobbyStatus() {
-            const occupied = { P1: true, P2: !!net.clients.P2, P3: !!net.clients.P3, P4: !!net.clients.P4 };
+            const occupied = getOccupiedMap();
             const rules = { hardcore: gameState.hardcore, shuffleRoles: gameState.shuffleRoles };
             updateLobbySlotsUI(occupied);
             Object.values(net.clients).forEach(conn => {
-                if (conn.open) conn.send({ type: 'lobby', occupied, rules });
+                if (conn && conn.open) {
+                    try { conn.send({ type: 'lobby', occupied, rules }); } catch (e) {}
+                }
             });
         }
 
@@ -4726,41 +5057,128 @@
         }
 
         function canRoleControl(roleId, ctrl) {
-            if (ctrl === 'jump') return gameState.seatOwners.left === roleId || gameState.seatOwners.right === roleId;
-            if (ctrl === 'brake') return gameState.seatOwners.reverse === roleId;
-            return gameState.seatOwners[ctrl] === roleId;
+            if (!roleId || !ROLE_META[roleId]) return false;
+            if (ctrl === 'jump') {
+                const leftOwner = gameState.seatOwners.left;
+                const rightOwner = gameState.seatOwners.right;
+                if (leftOwner === roleId || rightOwner === roleId) return true;
+                if (!isRoleOnlineOccupied(leftOwner) && !isRoleOnlineOccupied(rightOwner)) return true;
+                return false;
+            }
+            if (ctrl === 'brake') {
+                const revOwner = gameState.seatOwners.reverse;
+                if (revOwner === roleId) return true;
+                if (!isRoleOnlineOccupied(revOwner)) return true;
+                return false;
+            }
+            const owner = gameState.seatOwners[ctrl];
+            if (owner === roleId) return true;
+            if (!isRoleOnlineOccupied(owner)) return true;
+            return false;
         }
 
         function formatPeerError(err, isHost) {
             const type = (err && err.type) ? String(err.type) : 'unknown';
-            if (type === 'peer-unavailable') return '방을 찾을 수 없습니다 · 방 코드를 확인하세요';
+            if (type === 'peer-unavailable') return '방을 찾을 수 없습니다 · 방 코드를 확인하거나 방장이 대기실에 있는지 확인하세요';
             if (type === 'unavailable-id') return '방 코드가 중복되었습니다 · 다시 시도해주세요';
             if (type === 'browser-incompatible' || type === 'webrtc') {
                 return '이 브라우저에서 멀티플레이가 제한됩니다 · Chrome/Safari로 열어주세요';
             }
             if (type === 'network' || type === 'server-error' || type === 'socket-error' || type === 'socket-closed' || type === 'disconnected') {
-                return '서버 연결 차단 · Wi-Fi 방화벽/VPN을 끄거나 모바일 데이터로 시도하세요';
+                return '서버 연결 지연/차단 · Wi-Fi 방화벽/VPN을 끄거나 모바일 데이터로 시도하세요';
             }
             return `${isHost ? '방 생성' : '방 접속'} 오류 (${type})`;
         }
 
-        function createOnlineRoom() {
+        function scheduleHostSignalingReconnect(myPeer) {
+            if (net.peer !== myPeer || !net.hostReady || myPeer.destroyed) return;
+            if (net.reconnectTimer) return;
+            if (net.reconnectAttempts >= 6) return;
+            net.reconnectAttempts++;
+            const delay = Math.min(8000, 1000 * net.reconnectAttempts);
+            net.reconnectTimer = setTimeout(() => {
+                net.reconnectTimer = null;
+                if (net.peer !== myPeer || myPeer.destroyed) return;
+                if (myPeer.disconnected) {
+                    try { myPeer.reconnect(); } catch (e) {}
+                }
+            }, delay);
+        }
+
+        function pruneDeadHostClients() {
+            let changed = false;
+            ['P2', 'P3', 'P4'].forEach(r => {
+                const c = net.clients[r];
+                if (c && !c.open) {
+                    delete net.clients[r];
+                    CTRL_KEYS.forEach(k => { roleInputs[r][k] = false; });
+                    changed = true;
+                }
+            });
+            if (changed) {
+                recomputeHostInput();
+                broadcastLobbyStatus();
+            }
+        }
+
+        function createOnlineRoom(retryCount = 0) {
+            const retry = (typeof retryCount === 'number' && isFinite(retryCount)) ? retryCount : 0;
             if (typeof Peer === 'undefined') {
                 showToast('PeerJS 로딩 실패 · 네트워크를 확인해주세요', 'tone-danger');
                 return;
             }
+            if (net.connecting && retry === 0) return;
+
             leaveOnlineRoom();
             const code = generateRoomCode();
             net.mode = 'host';
             net.myRole = 'P1';
             net.roomCode = code;
+            net.hostReady = false;
+            net.connecting = true;
+            net.reconnectAttempts = 0;
+            setOnlineButtonsBusy(true, 'create');
 
             const myPeer = new Peer(ROOM_PREFIX + code, PEER_CONFIG);
             net.peer = myPeer;
-            showToast('팀 방 생성 중…', 'tone-ice');
+            showToast(retry > 0 ? '방 코드 재발급 중…' : '팀 방 생성 중…', 'tone-ice');
+
+            net.connectTimer = setTimeout(() => {
+                if (net.peer !== myPeer || net.hostReady) return;
+                showToast('방 생성 시간 초과 · 네트워크 상태를 확인 후 다시 시도해주세요', 'tone-danger');
+                leaveOnlineRoom();
+            }, 15000);
 
             myPeer.on('open', () => {
                 if (net.peer !== myPeer) return;
+                clearNetTimers();
+                const wasReady = net.hostReady;
+                net.hostReady = true;
+                net.connecting = false;
+                net.reconnectAttempts = 0;
+                setOnlineButtonsBusy(false);
+
+                // 호스트 하트비트 감시: 강제 종료/크래시로 close 이벤트 없이 사라진 게스트를 8.5초 내 자동 정리
+                if (!net.heartbeatTimer) {
+                    net.heartbeatTimer = setInterval(() => {
+                        if (net.peer !== myPeer || net.mode !== 'host') return;
+                        const now = performance.now();
+                        ['P2', 'P3', 'P4'].forEach(r => {
+                            const c = net.clients[r];
+                            if (!c) return;
+                            const lastSeen = c._lastSeen || c._openedAt || now;
+                            if (!c.open || (now - lastSeen > 8500)) {
+                                try { c.close(); } catch (e) {}
+                                if (typeof c._cleanup === 'function') c._cleanup();
+                            }
+                        });
+                    }, 2000);
+                }
+
+                if (wasReady) {
+                    showToast('시그널링 서버에 재연결되었습니다', 'tone-ok');
+                    return;
+                }
                 document.getElementById('online-setup').classList.add('hidden');
                 document.getElementById('online-lobby').classList.remove('hidden');
                 document.getElementById('lobby-host-controls').classList.remove('hidden');
@@ -4772,30 +5190,175 @@
                 showToast(net.hideCode ? '방 생성 완료 · 초대 링크를 복사하세요' : `방 코드 [${code}] 생성 완료`, 'tone-ok');
             });
 
+            myPeer.on('disconnected', () => {
+                if (net.peer !== myPeer) return;
+                if (net.hostReady && !myPeer.destroyed) {
+                    scheduleHostSignalingReconnect(myPeer);
+                }
+            });
+
             myPeer.on('connection', (conn) => {
                 if (net.peer !== myPeer) return;
-                const availableRole = ['P2', 'P3', 'P4'].find(r => !net.clients[r]);
-                if (!availableRole) {
-                    conn.on('open', () => { conn.send({ type: 'full' }); setTimeout(() => conn.close(), 300); });
-                    return;
-                }
-                conn._role = availableRole;
-                net.clients[availableRole] = conn;
+                net.pendingConns.add(conn);
+
+                const openTimer = setTimeout(() => {
+                    if (net.peer !== myPeer || conn._assigned || conn._cleaned) return;
+                    net.pendingConns.delete(conn);
+                    try { conn.close(); } catch (e) {}
+                }, 12000);
+
+                const sendAssignSnapshot = (targetConn) => {
+                    if (!targetConn || !targetConn.open || !targetConn._role) return;
+                    const rules = { hardcore: gameState.hardcore, shuffleRoles: gameState.shuffleRoles };
+                    const occupied = getOccupiedMap();
+                    try {
+                        targetConn.send({
+                            type: 'assign',
+                            role: targetConn._role,
+                            roomCode: net.roomCode,
+                            occupied,
+                            rules,
+                            started: gameState.started
+                        });
+                        if (gameState.started && !gameState.won) {
+                            targetConn.send({
+                                type: 'start',
+                                role: targetConn._role,
+                                rules,
+                                occupied,
+                                seatOwners: { ...gameState.seatOwners },
+                                checkpointIdx: gameState.currentCheckpointIdx,
+                                elapsedMs: Math.max(0, performance.now() - gameState.startTime)
+                            });
+                            broadcastHostState(true);
+                        }
+                    } catch (e) {}
+                };
+
+                const finalizeHostConn = () => {
+                    if (net.peer !== myPeer || conn._cleaned) return;
+                    clearTimeout(openTimer);
+                    net.pendingConns.delete(conn);
+
+                    if (conn._assigned && conn._role && net.clients[conn._role] === conn) {
+                        sendAssignSnapshot(conn);
+                        broadcastLobbyStatus();
+                        return;
+                    }
+
+                    // 이미 닫혀 있거나 같은 peer가 중복 접속한 죽은 슬롯 정리
+                    pruneDeadHostClients();
+                    ['P2', 'P3', 'P4'].forEach(r => {
+                        const existing = net.clients[r];
+                        if (existing && existing !== conn && existing.peer === conn.peer) {
+                            delete net.clients[r];
+                            CTRL_KEYS.forEach(k => { roleInputs[r][k] = false; });
+                            try { existing.close(); } catch (e) {}
+                        }
+                    });
+
+                    const availableRole = ['P2', 'P3', 'P4'].find(r => !net.clients[r]);
+                    if (!availableRole) {
+                        try { conn.send({ type: 'full' }); } catch (e) {}
+                        setTimeout(() => { try { conn.close(); } catch (e) {} }, 350);
+                        return;
+                    }
+
+                    conn._role = availableRole;
+                    conn._assigned = true;
+                    conn._openedAt = performance.now();
+                    conn._lastSeen = performance.now();
+                    net.clients[availableRole] = conn;
+                    CTRL_KEYS.forEach(k => { roleInputs[availableRole][k] = false; });
+
+                    // 새 팀원이 빈 좌석을 채웠으므로 기존 플레이어들의 비권한 공용 입력 즉시 정리
+                    ROLE_IDS.forEach(r => {
+                        CTRL_KEYS.forEach(k => {
+                            if (roleInputs[r][k] && !canRoleControl(r, k)) {
+                                roleInputs[r][k] = false;
+                                if (r === net.myRole) localInput[k] = false;
+                            }
+                        });
+                    });
+                    recomputeHostInput();
+
+                    sendAssignSnapshot(conn);
+                    broadcastLobbyStatus();
+                    if (gameState.started) {
+                        syncRoleAssignmentUI();
+                        syncKeyCapHighlights();
+                        broadcastHostState(true);
+                    }
+                    showToast(`${ROLE_META[conn._role].name} 탑승 완료`, 'tone-ok');
+                };
+
+                const cleanupHostConn = () => {
+                    clearTimeout(openTimer);
+                    net.pendingConns.delete(conn);
+                    if (conn._cleaned) return;
+                    conn._cleaned = true;
+                    if (net.peer !== myPeer) return;
+
+                    const leftRole = conn._role;
+                    if (leftRole && net.clients[leftRole] === conn) {
+                        delete net.clients[leftRole];
+                        CTRL_KEYS.forEach(k => { roleInputs[leftRole][k] = false; });
+                        recomputeHostInput();
+                        if (gameState.boosterHolder === leftRole) {
+                            gameState.boosterHolder = null;
+                            scheduleNextBooster(1800);
+                        }
+                        broadcastLobbyStatus();
+                        if (gameState.started) {
+                            syncRoleAssignmentUI();
+                            syncKeyCapHighlights();
+                            broadcastHostState(true);
+                        }
+                        showToast(`${ROLE_META[leftRole] ? ROLE_META[leftRole].name : leftRole} 팀원이 내렸습니다`, 'tone-danger');
+                    }
+                };
+                conn._cleanup = cleanupHostConn;
 
                 conn.on('open', () => {
                     if (net.peer !== myPeer) return;
-                    conn.send({ type: 'assign', role: conn._role, roomCode: net.roomCode });
-                    broadcastLobbyStatus();
-                    showToast(`${ROLE_META[conn._role].name} 탑승 완료`, 'tone-ok');
+                    conn._openedAt = performance.now();
+                    conn._lastSeen = performance.now();
+                    finalizeHostConn();
                 });
 
+                if (conn.open) {
+                    conn._openedAt = performance.now();
+                    conn._lastSeen = performance.now();
+                    finalizeHostConn();
+                }
+
                 conn.on('data', (data) => {
-                    if (net.peer !== myPeer) return;
+                    if (net.peer !== myPeer || !data || typeof data !== 'object') return;
+                    conn._lastSeen = performance.now();
+                    if (data.type === 'ping') {
+                        if (conn.open) { try { conn.send({ type: 'pong' }); } catch (e) {} }
+                        return;
+                    }
+                    if (data.type === 'bye') {
+                        cleanupHostConn();
+                        return;
+                    }
+                    if (data.type === 'hello') {
+                        finalizeHostConn();
+                        return;
+                    }
+                    if (!conn._assigned) finalizeHostConn();
+                    if (!conn._role) return;
+
                     if (data.type === 'input') {
+                        if (!CTRL_KEYS.includes(data.ctrl)) return;
                         if (!canRoleControl(conn._role, data.ctrl)) return;
-                        const wasActive = !!input[data.ctrl];
-                        input[data.ctrl] = !!data.active;
-                        if (data.active && !wasActive) {
+                        const active = !!data.active;
+                        const wasRoleActive = !!roleInputs[conn._role][data.ctrl];
+                        roleInputs[conn._role][data.ctrl] = active;
+                        recomputeHostInput();
+
+                        if (active && !wasRoleActive) {
                             recordPlayerStat(conn._role, data.ctrl, true);
                             if (data.ctrl === 'jump') {
                                 if (gameState.seatOwners.left === conn._role) gameState.lastJumpLeftTime = performance.now();
@@ -4804,77 +5367,190 @@
                             if (data.ctrl === 'brake') playSound('brake');
                         }
                         syncKeyCapHighlights();
+                        broadcastHostState(false);
                     } else if (data.type === 'boost') {
                         triggerRandomBooster(conn._role);
                     } else if (data.type === 'switchRole') {
+                        if (gameState.started) return;
                         const target = data.targetRole;
+                        pruneDeadHostClients();
                         if (['P2', 'P3', 'P4'].includes(target) && !net.clients[target]) {
                             const oldRole = conn._role;
                             delete net.clients[oldRole];
+                            CTRL_KEYS.forEach(k => { roleInputs[oldRole][k] = false; });
                             net.clients[target] = conn;
                             conn._role = target;
-                            conn.send({ type: 'assign', role: target, roomCode: net.roomCode });
+                            CTRL_KEYS.forEach(k => { roleInputs[target][k] = false; });
+                            recomputeHostInput();
+                            sendAssignSnapshot(conn);
                             broadcastLobbyStatus();
                             showToast(`${oldRole} → ${target} 좌석 이동`, 'tone-ice');
                         }
                     }
                 });
 
-                conn.on('close', () => {
-                    if (net.peer !== myPeer) return;
-                    const leftRole = conn._role;
-                    if (net.clients[leftRole] === conn) delete net.clients[leftRole];
-                    const ownedSeat = getSeatForRole(leftRole);
-                    if (ownedSeat) input[ownedSeat] = false;
-                    if (gameState.seatOwners.reverse === leftRole) input.brake = false;
-                    if (gameState.seatOwners.left === leftRole || gameState.seatOwners.right === leftRole) input.jump = false;
-                    broadcastLobbyStatus();
-                    showToast(`${leftRole} 팀원이 내렸습니다`, 'tone-danger');
-                });
+                conn.on('close', cleanupHostConn);
+                conn.on('error', cleanupHostConn);
+
+                if (conn.peerConnection) {
+                    conn.peerConnection.addEventListener('iceconnectionstatechange', () => {
+                        const st = conn.peerConnection && conn.peerConnection.iceConnectionState;
+                        if (st === 'failed' || st === 'closed') cleanupHostConn();
+                    });
+                }
             });
 
             myPeer.on('error', (err) => {
                 if (net.peer !== myPeer) return;
-                showToast(formatPeerError(err, true), 'tone-danger');
-                leaveOnlineRoom();
+                const type = (err && err.type) ? String(err.type) : 'unknown';
+
+                if (!net.hostReady) {
+                    if (type === 'unavailable-id' && retry < 3) {
+                        createOnlineRoom(retry + 1);
+                        return;
+                    }
+                    showToast(formatPeerError(err, true), 'tone-danger');
+                    leaveOnlineRoom();
+                    return;
+                }
+
+                // 방이 이미 열려 있으면 치명적이지 않은 개별 오류로 방 전체를 폭파하지 않음!
+                if (type === 'disconnected' || type === 'network' || type === 'server-error' || type === 'socket-error' || type === 'socket-closed') {
+                    showToast('시그널링 연결이 잠시 끊겼습니다 · 자동 재연결 중…', 'tone-ice');
+                    scheduleHostSignalingReconnect(myPeer);
+                }
             });
         }
 
-        function joinOnlineRoom(forcedCode = null) {
+        function joinOnlineRoom(forcedCode = null, retryAttempt = 0) {
             const inputEl = document.getElementById('input-room-code');
-            const rawCode = (forcedCode || inputEl.value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+            const rawCode = (forcedCode || (inputEl && inputEl.value) || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
             if (rawCode.length < 4) { showToast('방 코드 6자리를 입력해주세요', 'tone-danger'); return; }
             if (inputEl) inputEl.value = rawCode;
             if (typeof Peer === 'undefined') { showToast('PeerJS 로딩 실패', 'tone-danger'); return; }
+            if (net.connecting && retryAttempt === 0) return;
 
             leaveOnlineRoom();
             net.mode = 'guest';
             net.roomCode = rawCode;
+            net.connecting = true;
+            net.guestConnected = false;
+            setOnlineButtonsBusy(true, 'join');
+
             const myPeer = new Peer(PEER_CONFIG);
             net.peer = myPeer;
-            showToast(`[${rawCode}] 차량 연결 중…`, 'tone-ice');
+            showToast(retryAttempt > 0 ? `[${rawCode}] 재연결 시도 중…` : `[${rawCode}] 차량 연결 중…`, 'tone-ice');
+
+            let attemptClosed = false;
+            const failOrRetryJoin = (reasonMsg, allowRetry = true) => {
+                if (attemptClosed || net.peer !== myPeer) return;
+                attemptClosed = true;
+                clearNetTimers();
+                if (!net.guestConnected && allowRetry && retryAttempt < 1) {
+                    net.peer = null;
+                    net.hostConn = null;
+                    try { myPeer.destroy(); } catch (e) {}
+                    net.connecting = false;
+                    setOnlineButtonsBusy(true, 'join');
+                    setTimeout(() => joinOnlineRoom(rawCode, retryAttempt + 1), 600);
+                    return;
+                }
+                showToast(reasonMsg, 'tone-danger');
+                leaveOnlineRoom();
+            };
+
+            net.connectTimer = setTimeout(() => {
+                if (net.peer !== myPeer || net.guestConnected) return;
+                failOrRetryJoin('방 연결 시간 초과 · 방장이 대기실에 있는지, 네트워크(Wi-Fi/데이터)를 확인하세요', true);
+            }, 11000);
 
             myPeer.on('open', () => {
                 if (net.peer !== myPeer) return;
-                const conn = myPeer.connect(ROOM_PREFIX + rawCode);
+                const conn = myPeer.connect(ROOM_PREFIX + rawCode, {
+                    reliable: true,
+                    serialization: 'json'
+                });
                 net.hostConn = conn;
 
-                conn.on('data', (data) => {
+                const sendHello = () => {
+                    if (net.peer !== myPeer || net.guestConnected) return;
+                    if (conn && conn.open) {
+                        try { conn.send({ type: 'hello' }); } catch (e) {}
+                    }
+                };
+
+                conn.on('open', () => {
                     if (net.peer !== myPeer) return;
-                    if (data.type === 'full') {
+                    sendHello();
+                    if (net.helloTimer) clearInterval(net.helloTimer);
+                    net.helloTimer = setInterval(() => {
+                        if (net.peer !== myPeer || net.guestConnected) {
+                            if (net.helloTimer) { clearInterval(net.helloTimer); net.helloTimer = null; }
+                            return;
+                        }
+                        sendHello();
+                    }, 1200);
+                });
+
+                const startGuestHeartbeat = () => {
+                    net.lastHostPongAt = performance.now();
+                    if (net.heartbeatTimer) return;
+                    net.heartbeatTimer = setInterval(() => {
+                        if (net.peer !== myPeer || net.mode !== 'guest' || !net.guestConnected) return;
+                        const now = performance.now();
+                        if (net.lastHostPongAt && (now - net.lastHostPongAt > 10500)) {
+                            if (gameState.started) returnToLobbyOverlay(true);
+                            showToast('방장과의 연결이 끊어졌습니다', 'tone-danger');
+                            leaveOnlineRoom();
+                            return;
+                        }
+                        if (conn && conn.open) {
+                            try { conn.send({ type: 'ping' }); } catch (e) {}
+                        }
+                    }, 2500);
+                };
+
+                conn.on('data', (data) => {
+                    if (net.peer !== myPeer || !data || typeof data !== 'object') return;
+                    net.lastHostPongAt = performance.now();
+                    if (data.type === 'pong') return;
+                    if (data.type === 'bye') {
+                        clearNetTimers();
+                        if (gameState.started) returnToLobbyOverlay(true);
+                        showToast('방장이 방을 종료했습니다', 'tone-danger');
+                        leaveOnlineRoom();
+                    } else if (data.type === 'full') {
+                        clearNetTimers();
                         showToast('차량이 이미 4인 만석입니다', 'tone-danger');
                         leaveOnlineRoom();
                     } else if (data.type === 'assign') {
+                        if (net.connectTimer) { clearTimeout(net.connectTimer); net.connectTimer = null; }
+                        if (net.helloTimer) { clearInterval(net.helloTimer); net.helloTimer = null; }
+                        const firstAssign = !net.guestConnected;
+                        net.guestConnected = true;
+                        net.connecting = false;
+                        net.hostGameRunning = !!data.started;
+                        setOnlineButtonsBusy(false);
+                        startGuestHeartbeat();
                         net.myRole = data.role;
-                        net.roomCode = data.roomCode;
+                        net.roomCode = data.roomCode || rawCode;
+                        if (data.rules) {
+                            gameState.hardcore = !!data.rules.hardcore;
+                            gameState.shuffleRoles = !!data.rules.shuffleRoles;
+                            document.getElementById('opt-hardcore').checked = gameState.hardcore;
+                            document.getElementById('opt-shuffle').checked = gameState.shuffleRoles;
+                        }
+                        if (data.occupied) updateLobbySlotsUI(data.occupied);
                         document.getElementById('online-setup').classList.add('hidden');
                         document.getElementById('online-lobby').classList.remove('hidden');
                         document.getElementById('lobby-host-controls').classList.add('hidden');
+                        document.getElementById('lobby-guest-rejoin').classList.toggle('hidden', !net.hostGameRunning || gameState.started);
                         document.getElementById('lobby-guest-msg').classList.remove('hidden');
                         setRuleInputsDisabled(true);
                         updateRoomCodeDisplay();
                         updateGuestRulesBanner();
-                        showToast(`탑승 완료 · ${ROLE_META[data.role].name}`, 'tone-ok');
+                        if (gameState.started) syncRoleAssignmentUI();
+                        showToast(firstAssign ? `탑승 완료 · ${ROLE_META[data.role].name}` : `좌석 변경 · ${ROLE_META[data.role].name}`, 'tone-ok');
                     } else if (data.type === 'lobby') {
                         if (data.rules) {
                             gameState.hardcore = !!data.rules.hardcore;
@@ -4885,11 +5561,34 @@
                         }
                         updateLobbySlotsUI(data.occupied);
                     } else if (data.type === 'start') {
+                        if (net.connectTimer) { clearTimeout(net.connectTimer); net.connectTimer = null; }
+                        if (net.helloTimer) { clearInterval(net.helloTimer); net.helloTimer = null; }
+                        net.guestConnected = true;
+                        net.hostGameRunning = true;
+                        net.guestStaleWarned = false;
+                        net.connecting = false;
+                        setOnlineButtonsBusy(false);
+                        startGuestHeartbeat();
+                        document.getElementById('lobby-guest-rejoin').classList.add('hidden');
+                        if (data.role && ROLE_META[data.role]) net.myRole = data.role;
+                        if (data.occupied) updateLobbySlotsUI(data.occupied);
                         if (data.rules) {
                             gameState.hardcore = !!data.rules.hardcore;
                             gameState.shuffleRoles = !!data.rules.shuffleRoles;
                         }
                         startGame(true);
+                        if (data.seatOwners) {
+                            gameState.seatOwners = { ...data.seatOwners };
+                            syncRoleAssignmentUI();
+                        }
+                        if (typeof data.elapsedMs === 'number' && data.elapsedMs > 0) {
+                            gameState.startTime = performance.now() - data.elapsedMs;
+                        }
+                    } else if (data.type === 'returnLobby') {
+                        net.hostGameRunning = false;
+                        document.getElementById('lobby-guest-rejoin').classList.add('hidden');
+                        returnToLobbyOverlay(true);
+                        showToast('방장이 대기실로 돌아갔습니다', 'tone-ice');
                     } else if (data.type === 'state') {
                         applyHostStateOnGuest(data);
                     } else if (data.type === 'event') {
@@ -4897,67 +5596,146 @@
                     }
                 });
 
+                conn.on('error', () => {
+                    if (net.peer !== myPeer) return;
+                    failOrRetryJoin('방장과의 P2P 연결에 실패했습니다 · 다른 네트워크로 시도해보세요', true);
+                });
+
+                if (conn.peerConnection) {
+                    conn.peerConnection.addEventListener('iceconnectionstatechange', () => {
+                        const st = conn.peerConnection && conn.peerConnection.iceConnectionState;
+                        if (st === 'failed' && !net.guestConnected) {
+                            failOrRetryJoin('P2P 연결 실패(방화벽/NAT 제한) · Wi-Fi 대신 모바일 데이터로 시도해보세요', true);
+                        }
+                    });
+                }
+
                 conn.on('close', () => {
                     if (net.peer !== myPeer) return;
+                    if (!net.guestConnected) {
+                        failOrRetryJoin('방장과의 연결이 끊어졌습니다', true);
+                        return;
+                    }
+                    if (gameState.started) returnToLobbyOverlay(true);
                     showToast('방장과의 연결이 종료되었습니다', 'tone-danger');
                     leaveOnlineRoom();
                 });
             });
 
+            myPeer.on('disconnected', () => {
+                if (net.peer !== myPeer) return;
+                // 이미 호스트와 P2P DataChannel이 열려 있으면 시그널링 끊김은 무시 (게임 유지!)
+                if (net.guestConnected && net.hostConn && net.hostConn.open) return;
+            });
+
             myPeer.on('error', (err) => {
                 if (net.peer !== myPeer) return;
-                showToast(formatPeerError(err, false), 'tone-danger');
-                leaveOnlineRoom();
+                // 이미 게임/대기실 연결이 수립된 상태면 비치명적 시그널링 오류로 튕기지 않음
+                if (net.guestConnected && net.hostConn && net.hostConn.open) return;
+                const type = (err && err.type) ? String(err.type) : 'unknown';
+                const retryable = (type === 'network' || type === 'server-error' || type === 'socket-error');
+                failOrRetryJoin(formatPeerError(err, false), retryable);
             });
         }
 
+        function sendByeToPeers() {
+            if (net.mode === 'host') {
+                Object.values(net.clients).forEach(c => {
+                    if (c && c.open) { try { c.send({ type: 'bye' }); } catch (e) {} }
+                });
+            } else if (net.mode === 'guest' && net.hostConn && net.hostConn.open) {
+                try { net.hostConn.send({ type: 'bye' }); } catch (e) {}
+            }
+        }
+
         function leaveOnlineRoom() {
+            sendByeToPeers();
+            clearNetTimers();
             const oldPeer = net.peer;
             net.peer = null;
+            net.pendingConns.forEach(c => { try { c.close(); } catch (e) {} });
+            net.pendingConns.clear();
             if (oldPeer) { try { oldPeer.destroy(); } catch (e) {} }
             net.hostConn = null;
             net.clients = {};
             net.roomCode = '';
             net.mode = 'local';
             net.myRole = 'ALL';
+            net.hostReady = false;
+            net.hostGameRunning = false;
+            net.guestConnected = false;
+            net.guestStaleWarned = false;
+            net.connecting = false;
+            net.reconnectAttempts = 0;
+            net.occupied = { P1: true, P2: false, P3: false, P4: false };
             netTarget.hasState = false;
+            netTarget.hasWorldTime = false;
+            netTarget.carVel.set(0, 0, 0);
+            netTarget.lastCpLabel = '';
+            resetAllInputs();
+            setOnlineButtonsBusy(false);
             setRuleInputsDisabled(false);
             updateGuestRulesBanner();
             document.getElementById('online-lobby').classList.add('hidden');
             document.getElementById('lobby-host-controls').classList.add('hidden');
+            document.getElementById('lobby-guest-rejoin').classList.add('hidden');
             document.getElementById('lobby-guest-msg').classList.add('hidden');
             document.getElementById('online-setup').classList.remove('hidden');
         }
 
-        function broadcastHostState() {
+        function broadcastHostState(force = true) {
             if (net.mode !== 'host' || !carRig.mesh) return;
+            const now = performance.now();
+            if (!force && now - net.lastSyncSent < 20) return;
+            net.lastSyncSent = now;
             const r2 = (n) => Math.round(n * 100) / 100;
             const p = carRig.mesh.position;
             const payload = {
                 type: 'state',
+                t: r2(clock.elapsedTime),
                 carPos: [r2(p.x), r2(p.y), r2(p.z)],
+                carVel: [r2(carRig.velX), r2(carRig.velY), r2(carRig.velZ)],
                 carYaw: r2(carRig.carYaw),
                 carSpeed: r2(Math.abs(carRig.forwardSpeed)),
                 steerAngle: r2(carRig.steerAngle),
                 visualPitch: r2(carRig.visualPitch),
                 visualRoll: r2(carRig.visualRoll),
-                cpLabel: document.getElementById('checkpoint-val').textContent,
+                cpLabel: hudEls.checkpointVal ? hudEls.checkpointVal.textContent : '',
                 inputs: { ...input },
+                occupied: getOccupiedMap(),
                 seatOwners: { ...gameState.seatOwners },
                 boosterHolder: gameState.boosterHolder,
-                boostActive: performance.now() < gameState.boostActiveUntil,
+                boostActive: now < gameState.boostActiveUntil,
                 boostActor: gameState.boostActor,
                 blizzardActive: blizzard.active
             };
-            Object.values(net.clients).forEach(c => { if (c.open) c.send(payload); });
+            Object.values(net.clients).forEach(c => {
+                if (!c || !c.open) return;
+                // 백프레셔 제어: 느린 Wi-Fi에서 이전 위치 패킷이 큐에 쌓였으면 중간 프레임 스킵해 지연 누적 차단
+                if (!force && c.dataChannel && c.dataChannel.bufferedAmount > 8192) return;
+                try { c.send(payload); } catch (e) {}
+            });
         }
 
         function applyHostStateOnGuest(data) {
             if (!carRig.mesh) return;
             const now = performance.now();
-            if (netTarget.hasState && netTarget.lastRecvAt) {
+            if (net.guestStaleWarned) {
+                net.guestStaleWarned = false;
+                showToast('✓ 방장과의 연결이 복구되었습니다', 'tone-ok');
+            }
+            if (typeof data.t === 'number') {
+                if (!netTarget.hasWorldTime || Math.abs(data.t - netTarget.worldTime) > 0.45) {
+                    netTarget.worldTime = data.t;
+                    netTarget.hasWorldTime = true;
+                } else {
+                    netTarget.worldTime += (data.t - netTarget.worldTime) * 0.25;
+                }
+            }
+            if (Array.isArray(data.carVel) && data.carVel.length === 3) {
+                netTarget.carVel.fromArray(data.carVel);
+            } else if (netTarget.hasState && netTarget.lastRecvAt) {
                 const dtSec = Math.max(0.02, Math.min(0.25, (now - netTarget.lastRecvAt) * 0.001));
-                if (!netTarget.carVel) netTarget.carVel = new THREE.Vector3();
                 netTarget.carVel.set(
                     (data.carPos[0] - netTarget.carPos.x) / dtSec,
                     (data.carPos[1] - netTarget.carPos.y) / dtSec,
@@ -4974,32 +5752,64 @@
             gameState.boosterHolder = netTarget.boosterHolder;
             gameState.boostActor = data.boostActor || null;
             blizzard.active = !!data.blizzardActive;
-            carRig.steerAngle = data.steerAngle || 0;
-            carRig.visualPitch = data.visualPitch || 0;
-            carRig.visualRoll = data.visualRoll || 0;
+            netTarget.steerAngle = data.steerAngle || 0;
+            netTarget.visualPitch = data.visualPitch || 0;
+            netTarget.visualRoll = data.visualRoll || 0;
             netTarget.hasState = true;
 
-            if (data.inputs) {
-                ['accel', 'left', 'right', 'reverse', 'jump', 'brake'].forEach(k => { input[k] = !!data.inputs[k]; });
-                syncKeyCapHighlights();
+            let uiNeedsRefresh = false;
+            if (data.occupied) {
+                ROLE_IDS.forEach(r => {
+                    const nextVal = (r === 'P1') ? true : !!data.occupied[r];
+                    if (net.occupied[r] !== nextVal) {
+                        net.occupied[r] = nextVal;
+                        uiNeedsRefresh = true;
+                    }
+                });
             }
             if (data.seatOwners) {
-                let changed = false;
                 ['accel', 'left', 'right', 'reverse'].forEach(k => {
                     if (gameState.seatOwners[k] !== data.seatOwners[k]) {
                         gameState.seatOwners[k] = data.seatOwners[k];
-                        changed = true;
+                        uiNeedsRefresh = true;
                     }
                 });
-                if (changed) syncRoleAssignmentUI();
             }
-            if (data.cpLabel) document.getElementById('checkpoint-val').textContent = data.cpLabel;
+            if (uiNeedsRefresh) {
+                // 새 팀원 합류나 셔플로 권한이 회수된 공용/이전 좌석의 localInput 즉시 해제
+                CTRL_KEYS.forEach(k => {
+                    if (localInput[k] && !canLocalUserControl(k)) localInput[k] = false;
+                });
+                syncRoleAssignmentUI();
+            }
+            let inputsChanged = uiNeedsRefresh;
+            if (data.inputs) {
+                CTRL_KEYS.forEach(k => {
+                    const nextVal = !!data.inputs[k];
+                    if (remoteInput[k] !== nextVal) {
+                        remoteInput[k] = nextVal;
+                        inputsChanged = true;
+                    }
+                });
+            }
+            if (inputsChanged) {
+                syncGuestCombinedInput();
+                syncKeyCapHighlights();
+            }
+            if (data.cpLabel && data.cpLabel !== netTarget.lastCpLabel) {
+                netTarget.lastCpLabel = data.cpLabel;
+                if (hudEls.checkpointVal) hudEls.checkpointVal.textContent = data.cpLabel;
+            }
         }
 
         function broadcastHostEvent(eventName, posVec, extra = null) {
             if (net.mode !== 'host') return;
             const payload = { type: 'event', eventName, pos: posVec ? [posVec.x, posVec.y, posVec.z] : [0, 0, 0], extra };
-            Object.values(net.clients).forEach(c => { if (c.open) c.send(payload); });
+            Object.values(net.clients).forEach(c => {
+                if (c && c.open) {
+                    try { c.send(payload); } catch (e) {}
+                }
+            });
         }
 
         function handleGuestEvent(data) {
@@ -5032,7 +5842,7 @@
                 showToast(`⚡ ${who} 3배 부스터 발동!!`, 'tone-turbo');
             } else if (data.eventName === 'shuffle' && data.extra && data.extra.seatOwners) {
                 gameState.seatOwners = { ...data.extra.seatOwners };
-                ['accel', 'left', 'right', 'reverse', 'jump', 'brake'].forEach(k => { input[k] = false; });
+                resetAllInputs();
                 syncRoleAssignmentUI();
                 syncKeyCapHighlights();
                 playSound('shuffle');
@@ -5074,25 +5884,73 @@
             return canRoleControl(net.myRole, ctrl);
         }
 
-        function setControlInput(ctrl, active) {
+        function notifyLockedControl(ctrl) {
+            const now = performance.now();
+            if (now - lastLockedHintAt < 2200) return;
+            lastLockedHintAt = now;
+            const ctrlNames = { accel: '▲ 가속', left: '◀ 좌', right: '▶ 우', reverse: '▼ 후진', jump: '점프', brake: '브레이크' };
+            const ownerName = getControlOwnerLabel(ctrl);
+            showToast(`🔒 ${ctrlNames[ctrl] || ctrl} 조작은 ${ownerName} 담당입니다`, 'tone-ice');
+        }
+
+        function setControlInput(ctrl, active, fromUserPointer = false) {
+            if (!CTRL_KEYS.includes(ctrl)) return;
             if (!gameState.started || gameState.won) return;
-            if (!canLocalUserControl(ctrl)) return;
+            if (!canLocalUserControl(ctrl)) {
+                if (active && fromUserPointer) notifyLockedControl(ctrl);
+                // 권한이 없는 상태에서 남아있던 localInput만 안전하게 해제
+                if (!active && localInput[ctrl]) {
+                    localInput[ctrl] = false;
+                    if (net.mode === 'guest') {
+                        if (net.hostConn && net.hostConn.open) {
+                            try { net.hostConn.send({ type: 'input', ctrl, active: false }); } catch (e) {}
+                        }
+                        syncGuestCombinedInput();
+                        syncKeyCapHighlights();
+                    }
+                }
+                return;
+            }
             if (active && gameState.soundEnabled && typeof Tone !== 'undefined' && Tone.context.state !== 'running') {
                 Tone.start().then(() => syncBgmMuteState()).catch(() => {});
             }
 
-            const wasActive = !!input[ctrl];
+            const prevLocal = !!localInput[ctrl];
+            localInput[ctrl] = !!active;
+
             if (net.mode === 'guest') {
-                if (wasActive !== active && net.hostConn && net.hostConn.open) {
-                    net.hostConn.send({ type: 'input', ctrl, active });
+                if (prevLocal !== localInput[ctrl] && net.hostConn && net.hostConn.open) {
+                    try { net.hostConn.send({ type: 'input', ctrl, active: localInput[ctrl] }); } catch (e) {}
                 }
-            } else if (active && !wasActive) {
-                let actorRole = net.myRole;
-                if (net.mode === 'local') {
-                    if (ctrl === 'jump') actorRole = gameState.seatOwners.left;
-                    else if (ctrl === 'brake') actorRole = gameState.seatOwners.reverse;
-                    else actorRole = gameState.seatOwners[ctrl];
+                syncGuestCombinedInput();
+                syncKeyCapHighlights();
+                return;
+            }
+
+            if (net.mode === 'host') {
+                const actorRole = net.myRole;
+                const wasRoleActive = !!roleInputs[actorRole][ctrl];
+                roleInputs[actorRole][ctrl] = localInput[ctrl];
+                recomputeHostInput();
+
+                if (localInput[ctrl] && !wasRoleActive) {
+                    recordPlayerStat(actorRole, ctrl, true);
+                    if (ctrl === 'jump') {
+                        if (gameState.seatOwners.left === actorRole) gameState.lastJumpLeftTime = performance.now();
+                        if (gameState.seatOwners.right === actorRole) gameState.lastJumpRightTime = performance.now();
+                    }
+                    if (ctrl === 'brake') playSound('brake');
                 }
+                syncKeyCapHighlights();
+                if (prevLocal !== localInput[ctrl]) broadcastHostState(false);
+                return;
+            }
+
+            // 로컬 모드
+            if (localInput[ctrl] && !prevLocal) {
+                let actorRole = gameState.seatOwners[ctrl];
+                if (ctrl === 'jump') actorRole = gameState.seatOwners.left;
+                else if (ctrl === 'brake') actorRole = gameState.seatOwners.reverse;
                 recordPlayerStat(actorRole, ctrl, true);
                 if (ctrl === 'jump') {
                     if (gameState.seatOwners.left === actorRole) gameState.lastJumpLeftTime = performance.now();
@@ -5100,9 +5958,46 @@
                 }
                 if (ctrl === 'brake') playSound('brake');
             }
-
-            input[ctrl] = active;
+            input[ctrl] = localInput[ctrl];
             syncKeyCapHighlights();
+        }
+
+        function releaseAllLocalInputs() {
+            CTRL_KEYS.forEach(ctrl => {
+                if (localInput[ctrl]) setControlInput(ctrl, false, false);
+            });
+        }
+
+        function returnToLobbyOverlay(fromHost = false) {
+            releaseAllLocalInputs();
+            gameState.started = false;
+            stopBgm(true);
+            resetFinaleCinematic();
+            resetBlizzard();
+            resetAllInputs();
+            document.getElementById('victory-overlay').classList.add('hidden');
+            document.getElementById('hud-top').classList.add('hidden');
+            document.getElementById('hud-bottom').classList.add('hidden');
+            document.getElementById('altitude-rail').classList.add('hidden');
+            document.getElementById('turbo-vignette').classList.add('hidden');
+            document.getElementById('brake-vignette').classList.add('hidden');
+            hudFlags.turbo = false;
+            hudFlags.brake = false;
+            hudFlags.tilt = false;
+            document.getElementById('menu-overlay').classList.remove('hidden');
+            if (net.mode === 'guest') {
+                const rejoinWrap = document.getElementById('lobby-guest-rejoin');
+                if (rejoinWrap) rejoinWrap.classList.toggle('hidden', !net.hostGameRunning || fromHost);
+            }
+            if (net.mode === 'host' && !fromHost) {
+                Object.values(net.clients).forEach(c => {
+                    if (c && c.open) {
+                        try { c.send({ type: 'returnLobby' }); } catch (e) {}
+                    }
+                });
+                broadcastLobbyStatus();
+            }
+            loadLeaderboard();
         }
 
         function startGame(isGuestTriggered = false) {
@@ -5133,8 +6028,11 @@
             scheduleNextBooster(4200);
             resetRunStats();
 
-            ['accel', 'left', 'right', 'reverse', 'jump', 'brake'].forEach(k => { input[k] = false; });
+            resetAllInputs();
             netTarget.hasState = false;
+            netTarget.hasWorldTime = false;
+            netTarget.carVel.set(0, 0, 0);
+            netTarget.lastCpLabel = '';
             netTarget.boostActive = false;
             netTarget.boosterHolder = null;
 
@@ -5155,6 +6053,9 @@
             document.getElementById('tilt-badge').classList.add('hidden');
             document.getElementById('brake-badge').classList.add('hidden');
             document.getElementById('brake-vignette').classList.add('hidden');
+            hudFlags.turbo = false;
+            hudFlags.brake = false;
+            hudFlags.tilt = false;
             document.getElementById('fall-banner').classList.add('hidden');
             document.getElementById('menu-overlay').classList.add('hidden');
             document.getElementById('victory-overlay').classList.add('hidden');
@@ -5163,14 +6064,28 @@
             document.getElementById('altitude-rail').classList.remove('hidden');
             document.getElementById('btn-respawn').classList.toggle('hidden', net.mode === 'guest');
 
+            if (net.mode === 'host') pruneDeadHostClients();
             syncRoleAssignmentUI();
             syncKeyCapHighlights();
             spawnCarAtCheckpoint(0);
 
             if (net.mode === 'host' && !isGuestTriggered) {
                 const rules = { hardcore: gameState.hardcore, shuffleRoles: gameState.shuffleRoles };
-                Object.values(net.clients).forEach(c => { if (c.open) c.send({ type: 'start', rules }); });
-                broadcastHostState();
+                const occupied = getOccupiedMap();
+                Object.entries(net.clients).forEach(([role, c]) => {
+                    if (c && c.open) {
+                        try {
+                            c.send({
+                                type: 'start',
+                                role,
+                                rules,
+                                occupied,
+                                seatOwners: { ...gameState.seatOwners }
+                            });
+                        } catch (e) {}
+                    }
+                });
+                broadcastHostState(true);
             }
 
             showToast(
@@ -5210,7 +6125,7 @@
             document.getElementById('opt-hardcore').addEventListener('change', onRuleChange);
             document.getElementById('opt-shuffle').addEventListener('change', onRuleChange);
 
-            document.getElementById('btn-create-room').addEventListener('click', createOnlineRoom);
+            document.getElementById('btn-create-room').addEventListener('click', () => createOnlineRoom(0));
             document.getElementById('btn-join-room').addEventListener('click', () => joinOnlineRoom());
             document.getElementById('input-room-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinOnlineRoom(); });
             document.getElementById('btn-streamer-hide').addEventListener('click', () => {
@@ -5225,13 +6140,27 @@
             });
             document.getElementById('btn-leave-room').addEventListener('click', () => { leaveOnlineRoom(); showToast('방에서 나왔습니다'); });
             document.getElementById('btn-start-online').addEventListener('click', () => startGame(false));
+            document.getElementById('btn-rejoin-online').addEventListener('click', () => {
+                if (net.mode === 'guest' && net.hostConn && net.hostConn.open && net.hostGameRunning) {
+                    try { net.hostConn.send({ type: 'hello' }); } catch (e) {}
+                }
+            });
 
             ['P2', 'P3', 'P4'].forEach(role => {
                 document.getElementById(`slot-${role}`).addEventListener('click', () => {
                     if (net.mode === 'guest' && net.hostConn && net.hostConn.open && net.myRole !== role) {
+                        if (net.hostGameRunning) {
+                            showToast('게임 진행 중에는 좌석을 변경할 수 없습니다', 'tone-ice');
+                            return;
+                        }
                         net.hostConn.send({ type: 'switchRole', targetRole: role });
                     }
                 });
+            });
+
+            window.addEventListener('pagehide', () => {
+                sendByeToPeers();
+                if (net.peer) { try { net.peer.destroy(); } catch (e) {} }
             });
 
             document.getElementById('btn-cam-auto').addEventListener('click', () => {
@@ -5257,22 +6186,8 @@
                 syncBgmMuteState();
             });
 
-            const openMenu = () => {
-                gameState.started = false;
-                stopBgm(true);
-                resetFinaleCinematic();
-                resetBlizzard();
-                document.getElementById('victory-overlay').classList.add('hidden');
-                document.getElementById('hud-top').classList.add('hidden');
-                document.getElementById('hud-bottom').classList.add('hidden');
-                document.getElementById('altitude-rail').classList.add('hidden');
-                document.getElementById('turbo-vignette').classList.add('hidden');
-                document.getElementById('brake-vignette').classList.add('hidden');
-                document.getElementById('menu-overlay').classList.remove('hidden');
-                loadLeaderboard();
-            };
-            document.getElementById('btn-menu').addEventListener('click', openMenu);
-            document.getElementById('btn-victory-menu').addEventListener('click', openMenu);
+            document.getElementById('btn-menu').addEventListener('click', () => returnToLobbyOverlay(false));
+            document.getElementById('btn-victory-menu').addEventListener('click', () => returnToLobbyOverlay(false));
             document.getElementById('btn-play-again').addEventListener('click', () => startGame(false));
 
             document.getElementById('btn-lb-refresh').addEventListener('click', () => loadLeaderboard());
@@ -5292,6 +6207,13 @@
             });
 
             document.addEventListener('visibilitychange', () => {
+                if (!document.hidden) {
+                    // 모바일에서 카톡/디스코드로 링크 공유 후 복귀 시 끊긴 호스트 시그널링 소켓 즉시 재연결!
+                    if (net.mode === 'host' && net.hostReady && net.peer && !net.peer.destroyed && net.peer.disconnected) {
+                        net.reconnectAttempts = 0;
+                        try { net.peer.reconnect(); } catch (e) {}
+                    }
+                }
                 if (!bgm.initialized) return;
                 if (document.hidden) {
                     if (bgm.masterGain) bgm.masterGain.gain.rampTo(0, 0.15);
@@ -5321,43 +6243,53 @@
                     return;
                 }
                 if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-                    if (gameState.started) setControlInput('brake', true);
+                    if (gameState.started) setControlInput('brake', true, !e.repeat);
                     return;
                 }
                 if (e.code === 'Space') {
                     if (!gameState.started || gameState.won) return;
                     e.preventDefault();
-                    if (net.mode === 'local' || canLocalUserControl('jump')) setControlInput('jump', true);
-                    else if (canLocalUserControl('brake')) setControlInput('brake', true);
+                    if (net.mode === 'local') {
+                        setControlInput('jump', true, !e.repeat);
+                    } else if (isDirectRoleOwner(net.myRole, 'jump')) {
+                        setControlInput('jump', true, !e.repeat);
+                    } else if (isDirectRoleOwner(net.myRole, 'brake')) {
+                        setControlInput('brake', true, !e.repeat);
+                    } else if (canLocalUserControl('jump')) {
+                        setControlInput('jump', true, !e.repeat);
+                    } else if (canLocalUserControl('brake')) {
+                        setControlInput('brake', true, !e.repeat);
+                    } else if (!e.repeat) {
+                        notifyLockedControl('jump');
+                    }
                     return;
                 }
                 const ctrl = keyMap[e.code];
-                if (ctrl) { e.preventDefault(); setControlInput(ctrl, true); }
+                if (ctrl) { e.preventDefault(); setControlInput(ctrl, true, !e.repeat); }
             });
 
             window.addEventListener('keyup', (e) => {
                 if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { setControlInput('brake', false); return; }
                 if (e.code === 'Space') {
                     setControlInput('jump', false);
-                    if (net.mode !== 'local' && canLocalUserControl('brake')) setControlInput('brake', false);
+                    if (net.mode !== 'local') setControlInput('brake', false);
                     return;
                 }
                 const ctrl = keyMap[e.code];
                 if (ctrl) setControlInput(ctrl, false);
             });
 
-            // 모바일 완벽 멀티터치 + 눌림 고착(Sticky) 원천 차단 컨트롤러
+            // 모바일 완벽 멀티터치 + 하이브리드(터치+마우스) 호환 + 눌림 고착(Sticky) 원천 차단 컨트롤러
             // - 터치 기기: e.touches(실제 화면에 닿아 있는 손가락 전체 목록) 기준으로 매 프레임 상태 동기화 -> 한 번 탭 후 꾹 눌림 고착 불가!
-            // - 데스크톱 마우스/펜: window 레벨 pointerup/pointercancel로 어디서 떼든 100% 해제!
+            // - 데스크톱 마우스/펜: pointerType !== 'touch'만 처리하므로 터치스크린 노트북에서도 마우스 클릭이 차단되지 않음!
             const ctrlButtons = Array.from(document.querySelectorAll('[data-ctrl]'));
             const touchActiveCtrls = new Set();
             const mousePointerCtrls = new Map(); // pointerId -> ctrl
-            let hasSeenTouchEvent = false;
 
             const findCtrlAtPoint = (x, y) => {
                 for (let i = 0; i < ctrlButtons.length; i++) {
                     const r = ctrlButtons[i].getBoundingClientRect();
-                    if (r.width > 0 && r.height > 0 && x >= r.left - 3 && x <= r.right + 3 && y >= r.top - 3 && y <= r.bottom + 3) {
+                    if (r.width > 0 && r.height > 0 && x >= r.left - 8 && x <= r.right + 8 && y >= r.top - 8 && y <= r.bottom + 8) {
                         return ctrlButtons[i].getAttribute('data-ctrl');
                     }
                 }
@@ -5365,6 +6297,7 @@
             };
 
             const syncTouchControls = (touches) => {
+                if (!touches) return;
                 const nextCtrls = new Set();
                 for (let i = 0; i < touches.length; i++) {
                     const t = touches[i];
@@ -5375,24 +6308,25 @@
                 touchActiveCtrls.forEach(c => {
                     if (!nextCtrls.has(c)) {
                         touchActiveCtrls.delete(c);
-                        setControlInput(c, false);
+                        setControlInput(c, false, false);
                     }
                 });
                 // 새로 눌린 버튼 활성화
                 nextCtrls.forEach(c => {
                     if (!touchActiveCtrls.has(c)) {
                         touchActiveCtrls.add(c);
-                        setControlInput(c, true);
+                        setControlInput(c, true, true);
                     }
                 });
             };
 
             const releaseAllVirtualControls = () => {
-                touchActiveCtrls.forEach(c => setControlInput(c, false));
+                touchActiveCtrls.forEach(c => setControlInput(c, false, false));
                 touchActiveCtrls.clear();
                 const ctrlsToClear = new Set(mousePointerCtrls.values());
                 mousePointerCtrls.clear();
-                ctrlsToClear.forEach(c => setControlInput(c, false));
+                ctrlsToClear.forEach(c => setControlInput(c, false, false));
+                releaseAllLocalInputs();
             };
 
             const hudBottomEl = document.getElementById('hud-bottom');
@@ -5401,36 +6335,32 @@
             // 1) 모바일/태블릿 네이티브 멀티터치 (touchstart / touchmove / touchend / touchcancel)
             ctrlButtons.forEach(btn => {
                 btn.addEventListener('touchstart', (e) => {
-                    hasSeenTouchEvent = true;
                     e.preventDefault();
                     syncTouchControls(e.touches);
                 }, { passive: false });
 
                 btn.addEventListener('touchmove', (e) => {
-                    hasSeenTouchEvent = true;
                     e.preventDefault();
                     syncTouchControls(e.touches);
                 }, { passive: false });
 
                 btn.addEventListener('touchend', (e) => {
-                    hasSeenTouchEvent = true;
                     e.preventDefault();
                     syncTouchControls(e.touches);
                 }, { passive: false });
 
                 btn.addEventListener('touchcancel', (e) => {
-                    hasSeenTouchEvent = true;
                     e.preventDefault();
                     syncTouchControls(e.touches);
                 }, { passive: false });
 
-                // 2) 데스크톱 마우스/펜 입력 (터치 이벤트와 중복 방지)
+                // 2) 데스크톱 마우스/펜 입력 (터치 이벤트와 중복만 방지, 터치스크린 PC 마우스 차단 없음)
                 btn.addEventListener('pointerdown', (e) => {
-                    if (e.pointerType === 'touch' || hasSeenTouchEvent) return;
+                    if (e.pointerType === 'touch') return;
                     e.preventDefault();
                     const ctrl = btn.getAttribute('data-ctrl');
                     mousePointerCtrls.set(e.pointerId, ctrl);
-                    setControlInput(ctrl, true);
+                    setControlInput(ctrl, true, true);
                 });
             });
 
@@ -5448,7 +6378,7 @@
                 mousePointerCtrls.delete(e.pointerId);
                 let stillHeld = false;
                 mousePointerCtrls.forEach(v => { if (v === ctrl) stillHeld = true; });
-                if (!stillHeld) setControlInput(ctrl, false);
+                if (!stillHeld) setControlInput(ctrl, false, false);
             };
             window.addEventListener('pointerup', releaseMousePointer);
             window.addEventListener('pointercancel', releaseMousePointer);
@@ -5456,12 +6386,11 @@
 
             const boostBtn = document.getElementById('key-boost');
             boostBtn.addEventListener('touchstart', (e) => {
-                hasSeenTouchEvent = true;
                 e.preventDefault();
                 triggerRandomBooster();
             }, { passive: false });
             boostBtn.addEventListener('pointerdown', (e) => {
-                if (e.pointerType === 'touch' || hasSeenTouchEvent) return;
+                if (e.pointerType === 'touch') return;
                 e.preventDefault();
                 triggerRandomBooster();
             });
@@ -5542,6 +6471,7 @@
 
         window.onload = function () {
             try {
+                initHudDomCache();
                 setupUIAndEvents();
                 initSceneAndPhysics();
                 animate();
