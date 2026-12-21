@@ -2486,7 +2486,7 @@
                         const data = await res.json();
                         const arr = Array.isArray(data) ? data : (Array.isArray(data.records) ? data.records : []);
                         const parsed = arr.map(r => normalizeScoreRow(r.date || r[0], r.team || r[1], r.record || r[2], r.difficulty || r[3])).filter(Boolean);
-                        return { records: parsed };
+                        return { records: parsed, ok: true };
                     }
                 } catch (e) {}
             }
@@ -2497,24 +2497,30 @@
                 if (res.ok) {
                     const txt = await res.text();
                     const m = /setResponse\(([\s\S]+)\);?\s*$/.exec(txt);
-                    if (m) return { records: parseGvizTable(JSON.parse(m[1])) };
+                    if (m) return { records: parseGvizTable(JSON.parse(m[1])), ok: true };
                 }
             } catch (e) {}
             try {
                 const jsonpRows = await fetchGvizJsonp(LEADERBOARD_CONFIG.SHEET_ID, LEADERBOARD_CONFIG.SHEET_GID);
-                return { records: jsonpRows };
+                return { records: jsonpRows, ok: true };
             } catch (e) {
-                return { records: [] };
+                return { records: [], ok: false };
             }
         }
 
-        function mergeAndSortRecords(sheetRecords, localRecords) {
+        function normalizeDateKey(dateStr) {
+            const nums = String(dateStr || '').match(/\d+/g);
+            if (!nums || nums.length < 3) return String(dateStr || '').trim();
+            return nums.slice(0, 5).map(n => String(Number(n))).join('-');
+        }
+
+        function mergeAndSortRecords(sheetRecords, localRecords = []) {
             const seen = new Set();
             const merged = [];
             [...sheetRecords, ...localRecords].forEach(r => {
                 const norm = normalizeScoreRow(r.date, r.team, r.record, r.difficulty);
                 if (!norm) return;
-                const key = `${norm.team}|${norm.record}|${norm.difficulty}|${norm.date.slice(0, 16)}`;
+                const key = `${norm.team}|${norm.record}|${norm.difficulty}|${normalizeDateKey(norm.date)}`;
                 if (seen.has(key)) return;
                 seen.add(key);
                 merged.push(norm);
@@ -2566,9 +2572,17 @@
             leaderboardState.loading = true;
             if (metaEl) metaEl.textContent = '';
             try {
-                const localRecs = getLocalSavedRecords();
                 const remote = await fetchSheetRecords();
-                leaderboardState.records = mergeAndSortRecords(remote.records, localRecs);
+                if (remote.ok) {
+                    // 시트 조회 성공 시 시트 데이터를 단일 원본으로 사용 (로컬 중복 및 삭제된 행 잔류 방지)
+                    leaderboardState.records = mergeAndSortRecords(remote.records, []);
+                    try {
+                        localStorage.setItem(LEADERBOARD_CONFIG.LOCAL_STORAGE_KEY, JSON.stringify(leaderboardState.records.slice(0, 50)));
+                    } catch (e) {}
+                } else {
+                    // 오프라인/네트워크 장애 시에만 마지막 로컬 캐시 폴백
+                    leaderboardState.records = mergeAndSortRecords([], getLocalSavedRecords());
+                }
                 renderLeaderboard();
                 if (metaEl) metaEl.textContent = leaderboardState.records.length > 0 ? `${leaderboardState.records.length}팀` : '';
             } catch (e) {
@@ -2632,9 +2646,7 @@
             }
 
             if (postOk) {
-                saveLocalRecord(payload);
                 leaderboardState.submittedForCurrentRun = true;
-                setTimeout(() => loadLeaderboard(), 650);
                 await loadLeaderboard();
                 if (inputEl) inputEl.disabled = true;
                 if (btnEl) btnEl.textContent = '등록 완료';
